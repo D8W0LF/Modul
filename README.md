@@ -15,6 +15,11 @@ Läuft komplett im Browser, ohne Server.
   - **STL** (binär) je Rad für den 3D-Druck
 - Eingaben werden im Browser gespeichert
 
+## Online nutzen
+
+Die App läuft direkt im Browser unter **https://d8w0lf.github.io/Modul/**.
+Jeder Push auf `main` veröffentlicht automatisch die neue Version (Workflow `.github/workflows/pages.yml`).
+
 ## Starten
 
 Voraussetzung: [Node.js](https://nodejs.org/) 20 oder neuer.
