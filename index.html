@@ -17,10 +17,12 @@
               <option value="gears" selected>Zahnräder (außen)</option>
               <option value="rack">Zahnstange + Ritzel</option>
               <option value="ring">Hohlrad + Ritzel (innen)</option>
+              <option value="planet">Planetengetriebe</option>
             </select>
           </label>
           <p class="hint" data-modes="rack">Zahnstange: Ein Zahnrad (Ritzel) schiebt eine gerade Zahnleiste, z. B. für Schiebetüren oder Linearachsen.</p>
           <p class="hint" data-modes="ring">Hohlrad: Ein Ring mit Zähnen innen. Das Ritzel läuft darin und dreht in dieselbe Richtung. Grundbaustein für Planetengetriebe.</p>
+          <p class="hint" data-modes="planet">Planetengetriebe: Ein Sonnenrad in der Mitte treibt mehrere Planetenräder, die im Hohlrad abrollen. Die Planeten sitzen auf einem Träger. Große Übersetzung auf kleinem Raum, Antrieb und Abtrieb auf einer Achse.</p>
         </fieldset>
         <fieldset>
           <legend>Verzahnung</legend>
@@ -59,11 +61,31 @@
           <label title="Muss mindestens 8 Zähne mehr haben als das Ritzel">Zähnezahl <input name="ringTeeth" type="number" step="1" min="12" value="36" /></label>
           <label title="Materialstärke außen um die Zahnlücken herum">Randstärke [mm] <input name="ringRim" type="number" step="0.5" min="0.5" value="5" /></label>
         </fieldset>
+        <fieldset data-modes="planet">
+          <legend>Planeten</legend>
+          <label>Zähnezahl <input name="planetTeeth" type="number" step="1" min="6" value="12" /></label>
+          <label title="Typisch 3. Mehr Planeten verteilen die Kraft, müssen aber nebeneinander Platz haben.">Anzahl <input name="planetCount" type="number" step="1" min="2" max="12" value="3" /></label>
+          <label title="Loch für die Achse, auf der sich jeder Planet dreht">Bohrung Ø [mm] <input name="planetBore" type="number" step="0.1" min="0" value="3" /></label>
+        </fieldset>
+        <fieldset data-modes="planet">
+          <legend>Hohlrad und Träger</legend>
+          <p class="hint">Zähne Hohlrad (Sonne + 2 × Planet): <b id="planetRingTeeth">–</b></p>
+          <label title="Materialstärke außen um die Zahnlücken des Hohlrads">Randstärke Hohlrad [mm] <input name="planetRim" type="number" step="0.5" min="0.5" value="5" /></label>
+          <label title="Loch in der Mitte des Planetenträgers für die Abtriebswelle">Bohrung Träger Ø [mm] <input name="carrierBore" type="number" step="0.1" min="0" value="5" /></label>
+          <label title="Welches Teil steht still? Daraus ergeben sich Antrieb und Abtrieb.">Festgehalten
+            <select name="planetFixed">
+              <option value="ring" selected>Hohlrad</option>
+              <option value="carrier">Träger</option>
+              <option value="sun">Sonnenrad</option>
+            </select>
+          </label>
+        </fieldset>
         <fieldset>
           <legend>Lasercut</legend>
           <label title="Breite des Schnitts, den der Laser wegbrennt. Typisch: CO₂-Laser 0,1–0,2 mm, Diodenlaser 0,1–0,15 mm. Am besten mit einem Probeschnitt messen. 0 = kein Ausgleich.">Schnittbreite (Kerf) [mm] <input name="kerf" type="number" step="0.01" min="0" max="1" value="0" /></label>
           <label title="Die Teile werden zeilenweise auf diese Breite verteilt.">Materialbreite [mm] <input name="sheetWidth" type="number" step="10" min="20" value="300" /></label>
           <label class="check" data-modes="gears" title="Zwei Platten mit Löchern für alle Wellen und vier M3-Befestigungslöchern in den Ecken"><input name="plates" type="checkbox" /> Halteplatten (2×) mitschneiden</label>
+          <label class="check" data-modes="planet" title="Zwei runde Trägerplatten mit Löchern für die Planetenachsen, eine oberhalb und eine unterhalb der Planeten"><input name="carrier" type="checkbox" checked /> Planetenträger (2 Platten) mitschneiden</label>
         </fieldset>
       </form>
 

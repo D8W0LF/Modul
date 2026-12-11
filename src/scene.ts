@@ -8,6 +8,7 @@ import { buildRing, ringAngle, ringPairInfo, type RingGear } from './ring';
 import { shaftRotations, trainPlate, type GearTrain, type CommonParams } from './train';
 import { toProfile, bounds, type Bounds, type Profile, type Shape } from './profile';
 import type { Plate } from './train';
+import { buildPlanet, planetPose, PART_NAMES, type PlanetGearbox, type PlanetParams } from './planet';
 
 export interface SceneItem {
   shape: Shape;
@@ -20,6 +21,10 @@ export interface SceneItem {
   mark: boolean;
   /** Teilkreis (gestrichelt) bzw. Teillinie der Zahnstange */
   pitch?: { circle: number } | { line: [number, number] };
+  /** Nur für Export (STL), nicht in der Vorschau zeigen */
+  hidden?: boolean;
+  /** eigene Farbe statt der Radfarbe (z. B. grau für den Träger) */
+  color?: string;
 }
 
 export interface Pose {
@@ -61,6 +66,7 @@ const prefix = (m: number) => `m${m}`.replace('.', '-');
 function itemBounds(items: SceneItem[]): Bounds {
   const b: Bounds = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
   for (const it of items) {
+    if (it.hidden) continue;
     let ib: Bounds;
     if ('kind' in it.shape && !it.mark) {
       const pb = bounds(it.shape.outline);
@@ -246,6 +252,70 @@ export function ringScene(p: RingSceneParams): Scene & { ring: RingGear; pinion:
     ],
     cut: { shapes: [pinion, ring.profile] },
     name: `${pre}_ritzel-z${p.pinion.teeth}_hohlrad-z${p.ring.teeth}`,
+    shaftLabels: [],
+  };
+}
+
+// ---------- Planetengetriebe ----------
+const CARRIER_COLOR = '#9ca3af';
+export function planetScene(p: PlanetParams, withCarrier: boolean): Scene & { gearbox: PlanetGearbox } {
+  const g = buildPlanet(p);
+  const n = p.planet.count;
+  const a = g.centerDistance;
+  const items: SceneItem[] = [
+    { shape: g.ring.profile, x: 0, y: 0, layer: 0, label: 'Hohlrad', mark: true, pitch: { circle: g.ring.pitchRadius } },
+    gearItem(g.sun, 0, 0, 0, 'Sonnenrad'),
+    ...g.planetAngles.map((phi, k) => gearItem(g.planet, a * Math.cos(phi), a * Math.sin(phi), 0, `Planet ${k + 1}`)),
+    { shape: g.carrierOut, x: 0, y: 0, layer: -1, label: 'Planetenträger', mark: false, color: CARRIER_COLOR },
+    { shape: g.carrierIn, x: 0, y: 0, layer: 1, label: 'Planetenträger (Antriebsseite)', mark: false, hidden: true, color: CARRIER_COLOR },
+  ];
+  const iCarrier = n + 2;
+  const zs = p.sun.teeth, zp = p.planet.teeth, zr = g.ringTeeth;
+  const pre = `planeten_${prefix(p.common.module)}`;
+  const dir = g.ratio < 0 ? 'entgegen dem Antrieb' : 'wie der Antrieb';
+  return {
+    gearbox: g,
+    items,
+    pose: (angle) => {
+      const ps = planetPose(g, angle);
+      const rotCarrier = (phi: number) => ({ dx: a * (Math.cos(phi + ps.carrier) - Math.cos(phi)), dy: a * (Math.sin(phi + ps.carrier) - Math.sin(phi)) });
+      return [
+        { rot: ps.ring, dx: 0, dy: 0 },
+        { rot: ps.sun, dx: 0, dy: 0 },
+        ...g.planetAngles.map((phi, k) => ({ rot: ps.planets[k], ...rotCarrier(phi) })),
+        { rot: ps.carrier, dx: 0, dy: 0 },
+        { rot: ps.carrier, dx: 0, dy: 0 },
+      ];
+    },
+    bounds: itemBounds(items),
+    layoutKey: `planet:${n}`,
+    info: [
+      ['Maße in mm', 'Sonne', 'Planet', 'Hohlrad'],
+      ['Zähne', String(zs), String(zp), String(zr)],
+      ['Teilkreis Ø', dec(2 * g.sun.dims.pitchRadius), dec(2 * g.planet.dims.pitchRadius), dec(2 * g.ring.pitchRadius)],
+      ['Kopfkreis Ø', dec(2 * g.sun.dims.tipRadius), dec(2 * g.planet.dims.tipRadius), dec(2 * g.ring.tipRadius)],
+      ['Fußkreis Ø', dec(2 * g.sun.dims.rootRadius), dec(2 * g.planet.dims.rootRadius), dec(2 * g.ring.rootRadius)],
+      ['Außen Ø', '', '', dec(2 * g.ring.outerRadius)],
+      ['Fest', PART_NAMES[p.fixed]],
+      ['Antrieb', PART_NAMES[g.input]],
+      ['Abtrieb', PART_NAMES[g.output]],
+      ['Übersetzung', `1 : ${dec(Math.abs(g.ratio), 3)}`],
+      ['Abtrieb dreht', dir],
+      ['Achsabstand', mm(a)],
+      ['Träger Ø', mm(2 * g.carrierRadius)],
+      ['Planeten', `${n}, ${g.evenlySpaced ? 'gleichmäßig verteilt' : 'leicht versetzt'}`],
+      ['Profilüberdeckung', `${dec(g.sunPlanet.contactRatio)} / ${dec(g.planetRing.contactRatio)}`],
+    ],
+    warnings: g.warnings,
+    stl: [
+      { label: 'STL Sonnenrad', title: 'Für 3D-Druck', file: `${pre}_sonne_z${zs}.stl`, items: [1] },
+      { label: `STL Planet (${n}× drucken)`, title: `Für 3D-Druck, ${n}-mal drucken`, file: `${pre}_planet_z${zp}.stl`, items: [2] },
+      { label: 'STL Hohlrad', title: 'Für 3D-Druck', file: `${pre}_hohlrad_z${zr}.stl`, items: [0] },
+      { label: 'STL Träger Abtrieb', title: 'Trägerplatte mit Bohrung für die Abtriebswelle', file: `${pre}_traeger_abtrieb.stl`, items: [iCarrier] },
+      { label: 'STL Träger Antrieb', title: 'Trägerplatte mit Durchgang für die Sonnenwelle', file: `${pre}_traeger_antrieb.stl`, items: [iCarrier + 1] },
+    ],
+    cut: { shapes: [g.sun, ...Array(n).fill(g.planet), g.ring.profile, ...(withCarrier ? [g.carrierOut, g.carrierIn] : [])] },
+    name: `${pre}_s${zs}-p${zp}x${n}-h${zr}`,
     shaftLabels: [],
   };
 }
