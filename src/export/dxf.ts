@@ -1,8 +1,8 @@
-import type { GearShape } from '../gear';
+import type { Shape } from '../profile';
 import { layoutForCutting, type CutOptions } from './layout';
 
 /** DXF (R12/AC1009, ASCII) mit geschlossenen Polylinien und Kreisen für Bohrungen. Einheit: mm. */
-export function gearsToDxf(gears: GearShape[], opts: CutOptions = {}): string {
+export function gearsToDxf(gears: Shape[], opts: CutOptions = {}): string {
   const sheet = layoutForCutting(gears, opts);
   const out: string[] = [];
   const g = (code: number, value: string | number) => out.push(String(code), typeof value === 'number' ? value.toFixed(6) : value);

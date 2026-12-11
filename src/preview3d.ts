@@ -1,11 +1,13 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import type { GearShape } from './gear';
+import type { Shape } from './profile';
+import type { Bounds } from './profile';
+import type { Pose } from './scene';
 import { gearGeometry } from './export/stl';
 import { GEAR_COLORS } from './colors';
 
 export interface PlacedGear3D {
-  gear: GearShape;
+  gear: Shape;
   x: number;
   y: number;
   /** Ebene (0 = unten); je Ebene eine Dicke nach oben versetzt */
@@ -19,6 +21,7 @@ export class Preview3D {
   private camera = new THREE.PerspectiveCamera(40, 1, 0.1, 5000);
   private controls: OrbitControls;
   private meshes: THREE.Mesh[] = [];
+  private base: { x: number; y: number }[] = [];
   private materials = GEAR_COLORS.map((c) => new THREE.MeshStandardMaterial({ color: c, metalness: 0.1, roughness: 0.6 }));
 
   constructor(private container: HTMLElement) {
@@ -46,7 +49,7 @@ export class Preview3D {
   }
 
   /** Setzt die Zahnräder. Räder einer Ebene liegen auf gleicher Höhe, die Ebenen sind gestapelt. */
-  setGears(items: PlacedGear3D[], thickness: number, resetCamera: boolean) {
+  setGears(items: PlacedGear3D[], thickness: number, resetCamera: boolean, b: Bounds) {
     for (const m of this.meshes) {
       this.scene.remove(m);
       m.geometry.dispose();
@@ -59,11 +62,9 @@ export class Preview3D {
       this.scene.add(mesh);
       return mesh;
     });
+    this.base = items.map((it) => ({ x: it.x, y: it.y }));
     if (resetCamera) {
-      const minX = Math.min(...items.map((it) => it.x - it.gear.dims.tipRadius));
-      const maxX = Math.max(...items.map((it) => it.x + it.gear.dims.tipRadius));
-      const minY = Math.min(...items.map((it) => it.y - it.gear.dims.tipRadius));
-      const maxY = Math.max(...items.map((it) => it.y + it.gear.dims.tipRadius));
+      const { minX, maxX, minY, maxY } = b;
       const cx = (minX + maxX) / 2;
       const cy = (minY + maxY) / 2;
       const span = Math.max(maxX - minX, maxY - minY);
@@ -73,8 +74,14 @@ export class Preview3D {
     }
   }
 
-  setRotations(angles: number[]) {
-    this.meshes.forEach((m, i) => (m.rotation.z = angles[i] ?? 0));
+  setPoses(poses: Pose[]) {
+    this.meshes.forEach((m, i) => {
+      const p = poses[i];
+      if (!p) return;
+      m.rotation.z = p.rot;
+      m.position.x = this.base[i].x + p.dx;
+      m.position.y = this.base[i].y + p.dy;
+    });
   }
 
   render() {

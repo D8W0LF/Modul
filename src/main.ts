@@ -1,11 +1,17 @@
 import './style.css';
 import { validateGear } from './gear';
-import { buildTrain, MAX_STAGES, shaftRotations, trainPlate, validateTrain, type GearTrain, type StageParams, type TrainParams } from './train';
+import { buildTrain, MAX_STAGES, validateTrain, type StageParams, type TrainParams } from './train';
+import { validateRack } from './rack';
+import { validateRing } from './ring';
+import { rackScene, ringScene, trainScene, type Scene } from './scene';
+import { toProfile } from './profile';
 import { gearsToSvg } from './export/svg';
 import { gearsToDxf } from './export/dxf';
 import { stackedGearsToStl } from './export/stl';
 import { GEAR_COLORS } from './colors';
 import type { Preview3D } from './preview3d';
+
+type Mode = 'gears' | 'rack' | 'ring';
 
 const STORAGE_KEY = 'modul.params.v1';
 const form = document.querySelector<HTMLFormElement>('#params')!;
@@ -22,7 +28,7 @@ const view3d = document.querySelector<HTMLDivElement>('#view3d')!;
 const stlButtons = document.querySelector<HTMLDivElement>('#stlButtons')!;
 
 interface State {
-  train: GearTrain;
+  scene: Scene;
   thickness: number;
   kerf: number;
   sheetWidth: number;
@@ -85,7 +91,17 @@ function readForm() {
     input: { teeth: num('teeth1'), bore: num('bore1') },
     stages,
   };
-  return { params, pair, thickness: num('thickness'), kerf: num('kerf'), sheetWidth: num('sheetWidth'), plates: fd.get('plates') === 'on' };
+  const mode = (['gears', 'rack', 'ring'].includes(String(fd.get('mode'))) ? fd.get('mode') : 'gears') as Mode;
+  return {
+    mode,
+    params,
+    pair,
+    rack: { teeth: num('rackTeeth'), back: num('rackBack') },
+    ring: { teeth: num('ringTeeth'), rim: num('ringRim') },
+    thickness: num('thickness'),
+    kerf: num('kerf'), sheetWidth: num('sheetWidth'),
+    plates: fd.get('plates') === 'on',
+  };
 }
 
 function saveForm() {
@@ -112,17 +128,27 @@ function restoreForm() {
   }
 }
 
-const dec = (n: number, d = 2) => n.toFixed(d).replace('.', ',');
-const mm = (n: number) => dec(n) + ' mm';
-
 function update() {
   const f = readForm();
   saveForm();
+  document.querySelectorAll<HTMLElement>('[data-modes]').forEach((el) => (el.hidden = !el.dataset.modes!.split(' ').includes(f.mode)));
+  document.querySelector('#pinionLegend')!.textContent = f.mode === 'gears' ? 'Rad 1 (Antrieb)' : 'Ritzel (Antrieb)';
   form.querySelectorAll<HTMLInputElement>('[name=teeth2],[name=bore2]').forEach((el) => (el.disabled = !f.pair));
-  stagesEl.hidden = !f.pair;
+  stagesEl.hidden = !f.pair || f.mode !== 'gears';
 
+  const pinionErrors = () => validateGear({ ...f.params.common, ...f.params.input }).map((e) => `Ritzel: ${e}`);
   const errors = [
-    ...(f.pair ? validateTrain(f.params) : validateGear({ ...f.params.common, ...f.params.input }).map((e) => `Rad 1: ${e}`)),
+    ...(f.mode === 'gears'
+      ? f.pair
+        ? validateTrain(f.params)
+        : validateGear({ ...f.params.common, ...f.params.input }).map((e) => `Rad 1: ${e}`)
+      : f.mode === 'rack'
+        ? [...pinionErrors(), ...validateRack({ ...f.params.common, ...f.rack })]
+        : [
+            ...pinionErrors(),
+            ...validateRing({ ...f.params.common, ...f.ring }),
+            ...(f.ring.teeth > f.params.input.teeth ? [] : ['Das Hohlrad braucht mehr Zähne als das Ritzel.']),
+          ]),
     ...(f.thickness > 0 ? [] : ['Dicke muss größer als 0 sein.']),
     ...(f.kerf >= 0 && f.kerf <= 1 ? [] : ['Schnittbreite muss zwischen 0 und 1 mm liegen.']),
     ...(f.sheetWidth > 0 ? [] : ['Materialbreite muss größer als 0 sein.']),
@@ -132,56 +158,44 @@ function update() {
   document.querySelectorAll<HTMLButtonElement>('[data-export]').forEach((b) => (b.disabled = errors.length > 0));
   if (errors.length) return;
 
-  const train = buildTrain(f.params);
-  renderInfo(train);
-  warningsEl.innerHTML = train.warnings.map((w) => `<li>${escape(w)}</li>`).join('');
-  renderStlButtons(train);
+  const pinion = { teeth: f.params.input.teeth, bore: f.params.input.bore };
+  let rackLength = 0;
+  let scene: Scene;
+  if (f.mode === 'rack') {
+    const rs = rackScene({ common: f.params.common, pinion, rack: f.rack });
+    rackLength = rs.rack.xMax - rs.rack.xMin;
+    scene = rs;
+  } else if (f.mode === 'ring') scene = ringScene({ common: f.params.common, pinion, ring: f.ring });
+  else scene = trainScene(buildTrain(f.params), f.plates);
+  const warnings = [...scene.warnings];
+  {
+    if (rackLength > f.sheetWidth)
+      warnings.push(`Lasercut: Die Zahnstange ist länger als die Materialbreite (${dec(f.sheetWidth, 0)} mm). Weniger Zähne wählen oder in mehreren Stücken schneiden.`);
+  }
+  renderInfo(scene.info);
+  warningsEl.innerHTML = warnings.map((w) => `<li>${escape(w)}</li>`).join('');
+  renderStlButtons(scene);
 
-  const prevShape = state ? state.train.gears.map((g) => g.shaft).join() + state.train.stages.map((s) => s.angle).join() : '';
-  state = { train, thickness: f.thickness, kerf: f.kerf, sheetWidth: f.sheetWidth, plates: f.plates };
-  if (prevShape !== train.gears.map((g) => g.shaft).join() + train.stages.map((s) => s.angle).join()) needsCameraReset = true;
+  if (!state || state.scene.layoutKey !== scene.layoutKey) needsCameraReset = true;
+  state = { scene, thickness: f.thickness, kerf: f.kerf, sheetWidth: f.sheetWidth, plates: f.plates };
   draw2d();
   if (preview3d) {
-    preview3d.setGears(train.gears.map((g) => ({ gear: g.gear, x: train.shafts[g.shaft].x, y: train.shafts[g.shaft].y, layer: g.layer })), f.thickness, needsCameraReset);
+    preview3d.setGears(scene.items.map((it) => ({ gear: it.shape, x: it.x, y: it.y, layer: it.layer })), f.thickness, needsCameraReset, scene.bounds);
     needsCameraReset = false;
+    applyPoses();
   }
 }
 
-function renderInfo(t: GearTrain) {
-  const rows: string[][] = [];
-  const g = t.gears;
-  if (t.stages.length === 0) {
-    const d = g[0].gear.dims;
-    rows.push(['', 'Rad 1'], ['Teilkreis Ø', mm(2 * d.pitchRadius)], ['Kopfkreis Ø', mm(2 * d.tipRadius)], ['Fußkreis Ø', mm(2 * d.rootRadius)]);
-  } else if (t.stages.length === 1) {
-    const [a, b] = [g[0].gear.dims, g[1].gear.dims];
-    const st = t.stages[0].info;
-    rows.push(
-      ['', 'Rad 1', 'Rad 2'],
-      ['Teilkreis Ø', mm(2 * a.pitchRadius), mm(2 * b.pitchRadius)],
-      ['Kopfkreis Ø', mm(2 * a.tipRadius), mm(2 * b.tipRadius)],
-      ['Fußkreis Ø', mm(2 * a.rootRadius), mm(2 * b.rootRadius)],
-      ['Achsabstand', mm(st.centerDistance)],
-      ['Übersetzung', `1 : ${dec(st.ratio, 3)}`],
-      ['Profilüberdeckung', dec(st.contactRatio)],
-    );
-  } else {
-    rows.push(['Stufe', 'Zähne', 'Achsabst.', 'Übers.']);
-    t.stages.forEach((st, k) =>
-      rows.push([String(k + 1), `${g[st.driver].gear.params.teeth} → ${g[st.driven].gear.params.teeth}`, mm(st.info.centerDistance), `1 : ${dec(st.info.ratio)}`]),
-    );
-    rows.push(['Gesamtübersetzung', `1 : ${dec(t.totalRatio, 3)}`]);
-    rows.push(['Abtrieb dreht', t.outputReversed ? 'entgegen dem Antrieb' : 'wie der Antrieb']);
-    const last = t.shafts[t.shafts.length - 1];
-    rows.push(['Abstand An-/Abtriebswelle', mm(Math.hypot(last.x, last.y))]);
-    rows.push(['Kleinste Profilüberdeckung', dec(Math.min(...t.stages.map((s) => s.info.contactRatio)))]);
-  }
+const dec = (n: number, d = 2) => n.toFixed(d).replace('.', ',');
+
+function renderInfo(rows: string[][]) {
   const cols = rows[0].length;
   info.innerHTML = rows
     .map((r, i) => {
       const cells = r.slice(1);
+      const head = i === 0 || r[0] === '';
       const span = cells.length === 1 && cols > 2 ? ` colspan="${cols - 1}"` : '';
-      return `<tr${i === 0 ? ' class="head"' : ''}><th>${escape(r[0])}</th>${cells.map((c) => `<td${span}>${escape(c)}</td>`).join('')}</tr>`;
+      return `<tr${head ? ' class="head"' : ''}><th>${escape(r[0])}</th>${cells.map((c) => `<td${span}>${escape(c)}</td>`).join('')}</tr>`;
     })
     .join('');
 }
@@ -196,12 +210,8 @@ let gearGroups: SVGGElement[] = [];
 
 function draw2d() {
   if (!state) return;
-  const { train } = state;
-  const items = train.gears.map((g, i) => ({ ...g, i, c: train.shafts[g.shaft] }));
-  const minX = Math.min(...items.map((it) => it.c.x - it.gear.dims.tipRadius));
-  const maxX = Math.max(...items.map((it) => it.c.x + it.gear.dims.tipRadius));
-  const minY = Math.min(...items.map((it) => it.c.y - it.gear.dims.tipRadius));
-  const maxY = Math.max(...items.map((it) => it.c.y + it.gear.dims.tipRadius));
+  const { scene } = state;
+  const { minX, maxX, minY, maxY } = scene.bounds;
   const span = Math.max(maxX - minX, maxY - minY);
   const pad = span * 0.05 + 2;
   // y nach oben: SVG-Koordinaten werden unten gespiegelt
@@ -212,66 +222,86 @@ function draw2d() {
   root.setAttribute('transform', 'scale(1,-1)');
   svg.appendChild(root);
   gearGroups = [];
+  const items = scene.items.map((it, i) => ({ ...it, i }));
+  const path = (pts: [number, number][]) => 'M' + pts.map(([x, y]) => `${x.toFixed(3)},${y.toFixed(3)}`).join('L') + 'Z';
   // untere Ebenen zuerst zeichnen
   for (const it of [...items].sort((a, b) => a.layer - b.layer || a.i - b.i)) {
-    const g = it.gear;
+    const p = toProfile(it.shape);
     const color = GEAR_COLORS[it.i % GEAR_COLORS.length];
     const outer = document.createElementNS(SVG_NS, 'g');
-    outer.setAttribute('transform', `translate(${it.c.x},${it.c.y})`);
+    outer.dataset.x = String(it.x);
+    outer.dataset.y = String(it.y);
+    outer.setAttribute('transform', `translate(${it.x},${it.y})`);
     const rot = document.createElementNS(SVG_NS, 'g');
-    rot.dataset.shaft = String(it.shaft);
-    const path = document.createElementNS(SVG_NS, 'path');
-    let d = 'M' + g.outline.map(([x, y]) => `${x.toFixed(3)},${y.toFixed(3)}`).join('L') + 'Z';
-    if (g.boreRadius > 0) {
-      const b = g.boreRadius;
-      d += `M${b},0A${b},${b} 0 1 0 ${-b},0A${b},${b} 0 1 0 ${b},0Z`;
+    const el = document.createElementNS(SVG_NS, 'path');
+    let d = path(p.outline);
+    for (const c of p.inner) d += path(c);
+    for (const h of p.holes) d += `M${h.cx + h.r},${h.cy}A${h.r},${h.r} 0 1 0 ${h.cx - h.r},${h.cy}A${h.r},${h.r} 0 1 0 ${h.cx + h.r},${h.cy}Z`;
+    el.setAttribute('d', d);
+    el.setAttribute('fill', color + '33');
+    el.setAttribute('fill-rule', 'evenodd');
+    el.setAttribute('stroke', color);
+    el.setAttribute('stroke-width', String(sw * 1.5));
+    rot.appendChild(el);
+    if (it.mark) {
+      // Markierung zum Erkennen der Drehung
+      const inner = p.inner.length ? Math.min(...p.inner[0].map(([x, y]) => Math.hypot(x, y))) : 0;
+      const outerR = p.outerCircle ?? 0;
+      const mark = document.createElementNS(SVG_NS, 'line');
+      if (inner > 0) {
+        mark.setAttribute('x1', String(inner + (outerR - inner) * 0.6));
+        mark.setAttribute('x2', String(outerR * 0.97));
+      } else {
+        mark.setAttribute('x1', String(p.holes[0]?.r ?? 0));
+        mark.setAttribute('x2', String(('kind' in it.shape ? 0 : it.shape.dims.rootRadius) * 0.8));
+      }
+      mark.setAttribute('stroke', color);
+      mark.setAttribute('stroke-width', String(sw * 2));
+      rot.appendChild(mark);
     }
-    path.setAttribute('d', d);
-    path.setAttribute('fill', color + '33');
-    path.setAttribute('fill-rule', 'evenodd');
-    path.setAttribute('stroke', color);
-    path.setAttribute('stroke-width', String(sw * 1.5));
-    rot.appendChild(path);
-    // Markierung zum Erkennen der Drehung
-    const mark = document.createElementNS(SVG_NS, 'line');
-    mark.setAttribute('x1', String(g.boreRadius || 0));
-    mark.setAttribute('x2', String(g.dims.rootRadius * 0.8));
-    mark.setAttribute('stroke', color);
-    mark.setAttribute('stroke-width', String(sw * 2));
-    rot.appendChild(mark);
     outer.appendChild(rot);
-    const pitch = document.createElementNS(SVG_NS, 'circle');
-    pitch.setAttribute('r', String(g.dims.pitchRadius));
-    pitch.setAttribute('fill', 'none');
-    pitch.setAttribute('stroke', '#6b7280');
-    pitch.setAttribute('stroke-width', String(sw));
-    pitch.setAttribute('stroke-dasharray', `${sw * 8} ${sw * 4}`);
-    outer.appendChild(pitch);
+    if (it.pitch) {
+      const pl = 'circle' in it.pitch ? document.createElementNS(SVG_NS, 'circle') : document.createElementNS(SVG_NS, 'line');
+      if ('circle' in it.pitch) pl.setAttribute('r', String(it.pitch.circle));
+      else {
+        pl.setAttribute('x1', String(it.pitch.line[0]));
+        pl.setAttribute('x2', String(it.pitch.line[1]));
+      }
+      pl.setAttribute('fill', 'none');
+      pl.setAttribute('stroke', '#6b7280');
+      pl.setAttribute('stroke-width', String(sw));
+      pl.setAttribute('stroke-dasharray', `${sw * 8} ${sw * 4}`);
+      // Teilkreis bewegt sich mit, dreht aber nicht
+      outer.appendChild(pl);
+    }
     root.appendChild(outer);
-    gearGroups.push(rot);
+    gearGroups[it.i] = outer;
   }
   // Wellennummern
-  train.shafts.forEach((s, j) => {
-    if (train.shafts.length < 3) return;
+  for (const l of scene.shaftLabels) {
     const t = document.createElementNS(SVG_NS, 'text');
-    t.setAttribute('x', String(s.x));
-    t.setAttribute('y', String(-s.y));
+    t.setAttribute('x', String(l.x));
+    t.setAttribute('y', String(-l.y));
     t.setAttribute('transform', 'scale(1,-1)');
     t.setAttribute('font-size', String(sw * 22));
     t.setAttribute('text-anchor', 'middle');
     t.setAttribute('dominant-baseline', 'central');
     t.setAttribute('class', 'shaft-label');
-    t.textContent = String(j + 1);
+    t.textContent = l.text;
     root.appendChild(t);
-  });
-  applyRotations();
+  }
+  applyPoses();
 }
 
-function applyRotations() {
+function applyPoses() {
   if (!state) return;
-  const r = shaftRotations(state.train, angle);
-  gearGroups.forEach((g) => g.setAttribute('transform', `rotate(${(r[Number(g.dataset.shaft)] * 180) / Math.PI})`));
-  preview3d?.setRotations(state.train.gears.map((g) => r[g.shaft]));
+  const poses = state.scene.pose(angle);
+  gearGroups.forEach((g, i) => {
+    const p = poses[i];
+    g.setAttribute('transform', `translate(${Number(g.dataset.x) + p.dx},${Number(g.dataset.y) + p.dy})`);
+    (g.firstElementChild as SVGGElement).setAttribute('transform', `rotate(${(p.rot * 180) / Math.PI})`);
+  });
+  preview3d?.setPoses(poses);
 }
 
 // ---------- Ansicht & Animation ----------
@@ -296,7 +326,7 @@ function frame(now: number) {
   last = now;
   if (animateEl.checked && state) {
     angle += dt * 0.5;
-    applyRotations();
+    applyPoses();
   }
   if (view === '3d') preview3d?.render();
   requestAnimationFrame(frame);
@@ -312,39 +342,26 @@ function download(data: BlobPart, name: string, type: string) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-const prefix = (t: GearTrain) => `zahnrad_m${t.params.common.module}`.replace('.', '-');
-
-/** Ein STL-Knopf je Welle; Räder auf derselben Welle werden als ein Teil (Doppelrad) gedruckt. */
-function renderStlButtons(t: GearTrain) {
-  const multi = t.stages.length > 1;
-  const html = t.shafts
-    .map((s, j) => {
-      const z = s.gears.map((i) => t.gears[i].gear.params.teeth).join('+');
-      const label = multi ? `STL Welle ${j + 1} (z${z})` : `STL Rad ${j + 1}`;
-      const title = s.gears.length > 1 ? 'Doppelrad für den 3D-Druck: beide Räder als ein Teil' : 'Für 3D-Druck';
-      return `<button data-export="stl" data-shaft="${j}" title="${title}">${label}</button>`;
-    })
-    .join('');
+/** Ein STL-Knopf je Teil; Räder auf derselben Welle werden als ein Teil (Doppelrad) gedruckt. */
+function renderStlButtons(scene: Scene) {
+  const html = scene.stl.map((p, j) => `<button data-export="stl" data-part="${j}" title="${escape(p.title)}">${escape(p.label)}</button>`).join('');
   if (stlButtons.innerHTML !== html) stlButtons.innerHTML = html;
 }
 
 document.querySelector('.exports')!.addEventListener('click', (e) => {
   const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-export]');
   if (!btn || btn.disabled || !state) return;
-  const { train, thickness, kerf, sheetWidth, plates } = state;
-  const gears = train.gears.map((g) => g.gear);
-  const name = `${prefix(train)}_${gears.map((g) => `z${g.params.teeth}`).join('-')}`;
-  const cut = { kerf, sheetWidth, plate: plates && train.stages.length > 0 ? trainPlate(train) : undefined };
+  const { scene, thickness, kerf, sheetWidth } = state;
+  const cut = { kerf, sheetWidth, plate: scene.cut.plate };
   switch (btn.dataset.export) {
     case 'svg':
-      return download(gearsToSvg(gears, cut), `${name}.svg`, 'image/svg+xml');
+      return download(gearsToSvg(scene.cut.shapes, cut), `${scene.name}.svg`, 'image/svg+xml');
     case 'dxf':
-      return download(gearsToDxf(gears, cut), `${name}.dxf`, 'application/dxf');
+      return download(gearsToDxf(scene.cut.shapes, cut), `${scene.name}.dxf`, 'application/dxf');
     case 'stl': {
-      const shaft = train.shafts[Number(btn.dataset.shaft)];
-      const parts = shaft.gears.map((i) => train.gears[i]);
-      const z = parts.map((p) => `z${p.gear.params.teeth}`).join('-');
-      return download(stackedGearsToStl(parts.map((p) => p.gear), parts.map((p) => p.layer), thickness), `${prefix(train)}_${z}.stl`, 'model/stl');
+      const part = scene.stl[Number(btn.dataset.part)];
+      const items = part.items.map((i) => scene.items[i]);
+      return download(stackedGearsToStl(items.map((it) => it.shape), items.map((it) => it.layer), thickness), part.file, 'model/stl');
     }
   }
 });

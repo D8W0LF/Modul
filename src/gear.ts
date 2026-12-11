@@ -38,6 +38,8 @@ export interface GearShape {
   outline: Point[];
   /** Bohrungsradius (0 = keine Bohrung) */
   boreRadius: number;
+  /** Zahnform (für Eingriffsprüfungen) */
+  form: ToothForm;
 }
 
 export const involute = (a: number): number => Math.tan(a) - a;
@@ -71,47 +73,58 @@ export function validateGear(p: GearParams): string[] {
 }
 
 /**
+ * Zahnform eines außenverzahnten Profils. Wird auch für die Zahnlücken eines Hohlrads verwendet
+ * (die Lücke eines Hohlrads hat die Form eines Außenzahns).
+ */
+export interface ToothForm {
+  teeth: number;
+  pitchRadius: number;
+  baseRadius: number;
+  tipRadius: number;
+  rootRadius: number;
+  /** Halber Zahndickenwinkel auf dem Teilkreis */
+  psi: number;
+  /** Eingriffswinkel in Radiant */
+  alpha: number;
+}
+
+/**
  * Halber Winkel der Zahndicke bei Radius r (Zahn symmetrisch um Winkel 0).
  * Unterhalb des Grundkreises wird die Flanke radial fortgesetzt.
  */
-function halfToothAngle(r: number, d: GearDimensions, halfThicknessAnglePitch: number, alpha: number): number {
-  const rr = Math.max(r, d.baseRadius);
-  const alphaR = Math.acos(Math.min(1, d.baseRadius / rr));
-  return halfThicknessAnglePitch + involute(alpha) - involute(alphaR);
+export function toothHalfAngle(f: ToothForm, r: number): number {
+  const rr = Math.max(r, f.baseRadius);
+  const alphaR = Math.acos(Math.min(1, f.baseRadius / rr));
+  return f.psi + involute(f.alpha) - involute(alphaR);
 }
 
-export function buildGear(p: GearParams): GearShape {
-  const errors = validateGear(p);
-  if (errors.length) throw new Error(errors.join(' '));
-
-  const steps = p.flankSteps ?? 12;
-  const alpha = (p.pressureAngleDeg * Math.PI) / 180;
-  const d = gearDimensions(p);
-
-  // Zahndicke auf dem Teilkreis: s = π·m/2 − Flankenspiel
-  const s = (Math.PI * p.module) / 2 - p.backlash;
-  const psi = s / (2 * d.pitchRadius);
-
-  const rStart = Math.max(d.rootRadius, d.baseRadius);
-  // Spitzer Zahn: Kopfkreis dort begrenzen, wo sich die Flanken treffen.
-  let tipRadius = d.tipRadius;
-  if (halfToothAngle(tipRadius, d, psi, alpha) <= 0) {
-    let lo = rStart;
+/** Erzeugt eine Zahnform; ein spitzer Zahn wird am Schnittpunkt der Flanken begrenzt. */
+export function makeToothForm(teeth: number, module: number, alpha: number, thicknessAtPitch: number, tipRadius: number, rootRadius: number): ToothForm {
+  const pitchRadius = (module * teeth) / 2;
+  const f: ToothForm = { teeth, pitchRadius, baseRadius: pitchRadius * Math.cos(alpha), tipRadius, rootRadius, psi: thicknessAtPitch / (2 * pitchRadius), alpha };
+  if (toothHalfAngle(f, tipRadius) <= 0) {
+    let lo = Math.max(rootRadius, f.baseRadius);
     let hi = tipRadius;
     for (let i = 0; i < 60; i++) {
       const mid = (lo + hi) / 2;
-      if (halfToothAngle(mid, d, psi, alpha) > 0) lo = mid;
+      if (toothHalfAngle(f, mid) > 0) lo = mid;
       else hi = mid;
     }
-    tipRadius = lo;
+    f.tipRadius = lo;
   }
+  return f;
+}
 
+/** Geschlossene Kontur (gegen den Uhrzeigersinn), Zahn i liegt bei Winkel i·2π/z. */
+export function toothOutline(f: ToothForm, steps = 12): Point[] {
+  const rStart = Math.max(f.rootRadius, f.baseRadius);
+  const angularPitch = (2 * Math.PI) / f.teeth;
   // Radien entlang der Flanke (Wurzel → Kopf), dichter in Grundkreisnähe
   const radii: number[] = [];
-  if (d.rootRadius < d.baseRadius) radii.push(d.rootRadius);
+  if (f.rootRadius < f.baseRadius) radii.push(f.rootRadius);
   for (let i = 0; i <= steps; i++) {
     const t = i / steps;
-    radii.push(rStart + (tipRadius - rStart) * t ** 1.5);
+    radii.push(rStart + (f.tipRadius - rStart) * t ** 1.5);
   }
 
   const polar = (r: number, a: number): Point => [r * Math.cos(a), r * Math.sin(a)];
@@ -121,21 +134,45 @@ export function buildGear(p: GearParams): GearShape {
   };
 
   const outline: Point[] = [];
-  for (let i = 0; i < p.teeth; i++) {
-    const c = i * d.angularPitch;
+  for (let i = 0; i < f.teeth; i++) {
+    const c = i * angularPitch;
     // linke Flanke (aufsteigend)
-    for (const r of radii) outline.push(polar(r, c - halfToothAngle(r, d, psi, alpha)));
+    for (const r of radii) outline.push(polar(r, c - toothHalfAngle(f, r)));
     // Kopfkreisbogen
-    const wTip = halfToothAngle(tipRadius, d, psi, alpha);
-    arc(tipRadius, c - wTip, c + wTip, outline);
+    const wTip = toothHalfAngle(f, f.tipRadius);
+    arc(f.tipRadius, c - wTip, c + wTip, outline);
     // rechte Flanke (absteigend)
-    for (let k = radii.length - 1; k >= 0; k--) outline.push(polar(radii[k], c + halfToothAngle(radii[k], d, psi, alpha)));
+    for (let k = radii.length - 1; k >= 0; k--) outline.push(polar(radii[k], c + toothHalfAngle(f, radii[k])));
     // Fußkreisbogen bis zum nächsten Zahn
-    const wRoot = halfToothAngle(d.rootRadius, d, psi, alpha);
-    arc(d.rootRadius, c + wRoot, c + d.angularPitch - wRoot, outline);
+    const wRoot = toothHalfAngle(f, f.rootRadius);
+    arc(f.rootRadius, c + wRoot, c + angularPitch - wRoot, outline);
   }
+  return outline;
+}
 
-  return { params: p, dims: { ...d, tipRadius }, outline, boreRadius: p.bore > 0 ? p.bore / 2 : 0 };
+/**
+ * Wie tief (in mm) liegt der Punkt (x, y) im Material eines Profils mit Zahnform f, das um `rot` gedreht ist?
+ * Positiv = im Material, negativ = außerhalb (ungefährer Abstand).
+ */
+export function toothDepth(f: ToothForm, x: number, y: number, rot = 0): number {
+  const r = Math.hypot(x, y);
+  if (r >= f.tipRadius) return f.tipRadius - r;
+  const pitch = (2 * Math.PI) / f.teeth;
+  let a = Math.atan2(y, x) - rot;
+  a -= Math.round(a / pitch) * pitch;
+  const inTooth = Math.min((toothHalfAngle(f, r) - Math.abs(a)) * r, f.tipRadius - r);
+  return Math.max(f.rootRadius - r, inTooth);
+}
+
+export function buildGear(p: GearParams): GearShape {
+  const errors = validateGear(p);
+  if (errors.length) throw new Error(errors.join(' '));
+  const alpha = (p.pressureAngleDeg * Math.PI) / 180;
+  const d = gearDimensions(p);
+  // Zahndicke auf dem Teilkreis: s = π·m/2 − Flankenspiel
+  const form = makeToothForm(p.teeth, p.module, alpha, (Math.PI * p.module) / 2 - p.backlash, d.tipRadius, d.rootRadius);
+  const outline = toothOutline(form, p.flankSteps ?? 12);
+  return { params: p, dims: { ...d, tipRadius: form.tipRadius }, form, outline, boreRadius: p.bore > 0 ? p.bore / 2 : 0 };
 }
 
 export interface PairInfo {

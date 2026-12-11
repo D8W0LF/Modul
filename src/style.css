@@ -57,3 +57,5 @@ label.check { justify-content: flex-start; }
 #stlButtons { margin-top: 6px; }
 .shaft-label { fill: #374151; font-weight: 600; pointer-events: none; }
 #info td { white-space: nowrap; padding-left: 8px; }
+[data-modes][hidden] { display: none !important; }
+.hint { margin: 0 0 8px; color: #4b5563; font-size: 13px; }
