@@ -12,6 +12,9 @@ export interface PlacedGear3D {
   y: number;
   /** Ebene (0 = unten); je Ebene eine Dicke nach oben versetzt */
   layer: number;
+  /** nicht anzeigen (z. B. obere Trägerplatte, die sonst alles verdeckt) */
+  hidden?: boolean;
+  color?: string;
 }
 
 /** 3D-Vorschau mit three.js. Wird erst beim ersten Anzeigen erzeugt. */
@@ -53,12 +56,18 @@ export class Preview3D {
     for (const m of this.meshes) {
       this.scene.remove(m);
       m.geometry.dispose();
+      const mat = m.material as THREE.MeshStandardMaterial;
+      if (!this.materials.includes(mat)) mat.dispose();
     }
-    const maxLayer = Math.max(...items.map((it) => it.layer));
-    const z0 = (-(maxLayer + 1) * thickness) / 2;
+    const shown = items.filter((it) => !it.hidden).map((it) => it.layer);
+    const minLayer = Math.min(...shown);
+    const maxLayer = Math.max(...shown);
+    const z0 = (-(maxLayer - minLayer + 1) * thickness) / 2 - minLayer * thickness;
     this.meshes = items.map((it, i) => {
-      const mesh = new THREE.Mesh(gearGeometry(it.gear, thickness), this.materials[i % this.materials.length]);
+      const mat = it.color ? new THREE.MeshStandardMaterial({ color: it.color, metalness: 0.1, roughness: 0.7 }) : this.materials[i % this.materials.length];
+      const mesh = new THREE.Mesh(gearGeometry(it.gear, thickness), mat);
       mesh.position.set(it.x, it.y, z0 + it.layer * thickness);
+      mesh.visible = !it.hidden;
       this.scene.add(mesh);
       return mesh;
     });

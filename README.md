@@ -19,6 +19,12 @@ Läuft komplett im Browser, ohne Server.
 - Eingriffsprüfung für Zahnstange und Hohlrad: Das Abrollen wird nachgerechnet; stoßen die Zähne
   aneinander (z. B. zu kleines Ritzel oder zu ähnliche Zähnezahlen von Ritzel und Hohlrad), erscheint
   eine Warnung mit der Überschneidung in mm
+- **Planetengetriebe**: Sonnenrad, beliebig viele Planeten (2–12) und Hohlrad. Die Zähnezahl des
+  Hohlrads ergibt sich automatisch (Sonne + 2 × Planet). Geprüft wird, ob sich die Planeten gleichmäßig
+  verteilen lassen (sonst werden sie passend versetzt und es gibt Vorschläge), ob sie sich berühren und
+  ob alle Zähne sauber kämmen. Wählbar ist, welches Teil festgehalten wird (Hohlrad, Träger oder Sonne);
+  Übersetzung und Drehrichtung werden angezeigt und animiert. Zwei runde Trägerplatten mit Löchern für
+  die Planetenachsen werden für den Lasercut mitgeschnitten, STL gibt es für jedes Teil.
 - Hinweise bei Unterschnitt und zu geringer Überdeckung
 - Live-Vorschau in 2D (mit Animation) und 3D (drehen/zoomen mit der Maus)
 - Export:
@@ -59,6 +65,7 @@ npm run build    # statischer Build nach dist/
 | `src/gear.ts` | Verzahnungsgeometrie und Kenngrößen |
 | `src/rack.ts` | Zahnstange und Eingriff mit dem Ritzel |
 | `src/ring.ts` | Hohlrad (Innenverzahnung) und Eingriff mit dem Ritzel |
+| `src/planet.ts` | Planetengetriebe: Zusammenbau, Übersetzung, Bewegung, Trägerplatten |
 | `src/profile.ts` | Allgemeine Bauteilkontur (Außenkontur, Innenkonturen, Löcher) |
 | `src/scene.ts` | Anordnung, Bewegung, Kennwerte und Exportteile je Getriebeart |
 | `src/train.ts` | Mehrstufige Getriebe, Wellenlagen, Drehwinkel, Halteplatte |

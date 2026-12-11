@@ -3,7 +3,8 @@ import { validateGear } from './gear';
 import { buildTrain, MAX_STAGES, validateTrain, type StageParams, type TrainParams } from './train';
 import { validateRack } from './rack';
 import { validateRing } from './ring';
-import { rackScene, ringScene, trainScene, type Scene } from './scene';
+import { planetScene, rackScene, ringScene, trainScene, type Scene } from './scene';
+import { validatePlanet, ringTeethOf, type PlanetFixed, type PlanetParams } from './planet';
 import { toProfile } from './profile';
 import { gearsToSvg } from './export/svg';
 import { gearsToDxf } from './export/dxf';
@@ -11,7 +12,7 @@ import { stackedGearsToStl } from './export/stl';
 import { GEAR_COLORS } from './colors';
 import type { Preview3D } from './preview3d';
 
-type Mode = 'gears' | 'rack' | 'ring';
+type Mode = 'gears' | 'rack' | 'ring' | 'planet';
 
 const STORAGE_KEY = 'modul.params.v1';
 const form = document.querySelector<HTMLFormElement>('#params')!;
@@ -91,13 +92,22 @@ function readForm() {
     input: { teeth: num('teeth1'), bore: num('bore1') },
     stages,
   };
-  const mode = (['gears', 'rack', 'ring'].includes(String(fd.get('mode'))) ? fd.get('mode') : 'gears') as Mode;
+  const mode = (['gears', 'rack', 'ring', 'planet'].includes(String(fd.get('mode'))) ? fd.get('mode') : 'gears') as Mode;
   return {
     mode,
     params,
     pair,
     rack: { teeth: num('rackTeeth'), back: num('rackBack') },
     ring: { teeth: num('ringTeeth'), rim: num('ringRim') },
+    planet: {
+      common: params.common,
+      sun: { teeth: num('teeth1'), bore: num('bore1') },
+      planet: { teeth: num('planetTeeth'), bore: num('planetBore'), count: num('planetCount') },
+      ringRim: num('planetRim'),
+      carrierBore: num('carrierBore'),
+      fixed: (['ring', 'carrier', 'sun'].includes(String(fd.get('planetFixed'))) ? fd.get('planetFixed') : 'ring') as PlanetFixed,
+    } satisfies PlanetParams,
+    carrier: fd.get('carrier') === 'on',
     thickness: num('thickness'),
     kerf: num('kerf'), sheetWidth: num('sheetWidth'),
     plates: fd.get('plates') === 'on',
@@ -132,7 +142,10 @@ function update() {
   const f = readForm();
   saveForm();
   document.querySelectorAll<HTMLElement>('[data-modes]').forEach((el) => (el.hidden = !el.dataset.modes!.split(' ').includes(f.mode)));
-  document.querySelector('#pinionLegend')!.textContent = f.mode === 'gears' ? 'Rad 1 (Antrieb)' : 'Ritzel (Antrieb)';
+  document.querySelector('#pinionLegend')!.textContent =
+    f.mode === 'gears' ? 'Rad 1 (Antrieb)' : f.mode === 'planet' ? 'Sonnenrad (Mitte)' : 'Ritzel (Antrieb)';
+  const zr = ringTeethOf(f.planet);
+  document.querySelector('#planetRingTeeth')!.textContent = Number.isFinite(zr) ? String(zr) : '–';
   form.querySelectorAll<HTMLInputElement>('[name=teeth2],[name=bore2]').forEach((el) => (el.disabled = !f.pair));
   stagesEl.hidden = !f.pair || f.mode !== 'gears';
 
@@ -144,7 +157,9 @@ function update() {
         : validateGear({ ...f.params.common, ...f.params.input }).map((e) => `Rad 1: ${e}`)
       : f.mode === 'rack'
         ? [...pinionErrors(), ...validateRack({ ...f.params.common, ...f.rack })]
-        : [
+        : f.mode === 'planet'
+          ? validatePlanet(f.planet)
+          : [
             ...pinionErrors(),
             ...validateRing({ ...f.params.common, ...f.ring }),
             ...(f.ring.teeth > f.params.input.teeth ? [] : ['Das Hohlrad braucht mehr Zähne als das Ritzel.']),
@@ -160,15 +175,23 @@ function update() {
 
   const pinion = { teeth: f.params.input.teeth, bore: f.params.input.bore };
   let rackLength = 0;
+  let planetDiameter = 0;
   let scene: Scene;
   if (f.mode === 'rack') {
     const rs = rackScene({ common: f.params.common, pinion, rack: f.rack });
     rackLength = rs.rack.xMax - rs.rack.xMin;
     scene = rs;
-  } else if (f.mode === 'ring') scene = ringScene({ common: f.params.common, pinion, ring: f.ring });
+  } else if (f.mode === 'planet') {
+    const ps = planetScene(f.planet, f.carrier);
+    planetDiameter = 2 * ps.gearbox.ring.outerRadius;
+    scene = ps;
+  }
+  else if (f.mode === 'ring') scene = ringScene({ common: f.params.common, pinion, ring: f.ring });
   else scene = trainScene(buildTrain(f.params), f.plates);
   const warnings = [...scene.warnings];
   {
+    if (planetDiameter > f.sheetWidth)
+      warnings.push(`Lasercut: Das Hohlrad (Ø ${dec(planetDiameter, 0)} mm) ist breiter als das Material (${dec(f.sheetWidth, 0)} mm).`);
     if (rackLength > f.sheetWidth)
       warnings.push(`Lasercut: Die Zahnstange ist länger als die Materialbreite (${dec(f.sheetWidth, 0)} mm). Weniger Zähne wählen oder in mehreren Stücken schneiden.`);
   }
@@ -180,7 +203,7 @@ function update() {
   state = { scene, thickness: f.thickness, kerf: f.kerf, sheetWidth: f.sheetWidth, plates: f.plates };
   draw2d();
   if (preview3d) {
-    preview3d.setGears(scene.items.map((it) => ({ gear: it.shape, x: it.x, y: it.y, layer: it.layer })), f.thickness, needsCameraReset, scene.bounds);
+    preview3d.setGears(scene.items.map((it) => ({ gear: it.shape, x: it.x, y: it.y, layer: it.layer, hidden: it.hidden, color: it.color })), f.thickness, needsCameraReset, scene.bounds);
     needsCameraReset = false;
     applyPoses();
   }
@@ -226,8 +249,9 @@ function draw2d() {
   const path = (pts: [number, number][]) => 'M' + pts.map(([x, y]) => `${x.toFixed(3)},${y.toFixed(3)}`).join('L') + 'Z';
   // untere Ebenen zuerst zeichnen
   for (const it of [...items].sort((a, b) => a.layer - b.layer || a.i - b.i)) {
+    if (it.hidden) continue;
     const p = toProfile(it.shape);
-    const color = GEAR_COLORS[it.i % GEAR_COLORS.length];
+    const color = it.color ?? GEAR_COLORS[it.i % GEAR_COLORS.length];
     const outer = document.createElementNS(SVG_NS, 'g');
     outer.dataset.x = String(it.x);
     outer.dataset.y = String(it.y);
