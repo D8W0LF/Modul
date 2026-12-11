@@ -3,7 +3,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import type { Shape } from './profile';
 import type { Bounds } from './profile';
 import type { Pose } from './scene';
-import { gearGeometry } from './export/stl';
+import { gearGeometry, type Helix } from './export/stl';
 import { GEAR_COLORS } from './colors';
 
 export interface PlacedGear3D {
@@ -15,6 +15,8 @@ export interface PlacedGear3D {
   /** nicht anzeigen (z. B. obere Trägerplatte, die sonst alles verdeckt) */
   hidden?: boolean;
   color?: string;
+  /** Schräg-/Pfeilverzahnung */
+  helix?: Helix;
 }
 
 /** 3D-Vorschau mit three.js. Wird erst beim ersten Anzeigen erzeugt. */
@@ -65,7 +67,7 @@ export class Preview3D {
     const z0 = (-(maxLayer - minLayer + 1) * thickness) / 2 - minLayer * thickness;
     this.meshes = items.map((it, i) => {
       const mat = it.color ? new THREE.MeshStandardMaterial({ color: it.color, metalness: 0.1, roughness: 0.7 }) : this.materials[i % this.materials.length];
-      const mesh = new THREE.Mesh(gearGeometry(it.gear, thickness), mat);
+      const mesh = new THREE.Mesh(gearGeometry(it.gear, thickness, it.helix), mat);
       mesh.position.set(it.x, it.y, z0 + it.layer * thickness);
       mesh.visible = !it.hidden;
       this.scene.add(mesh);

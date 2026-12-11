@@ -3,7 +3,7 @@
  * Die Zahnlücke eines Hohlrads hat genau die Form eines Außenzahns. Die Innenkontur wird deshalb
  * wie ein Außenrad erzeugt, dessen „Zähne“ die Lücken des Hohlrads sind.
  */
-import { makeToothForm, toothDepth, toothOutline, type GearShape, type ToothForm } from './gear';
+import { gearWarnings, makeToothForm, toothDepth, toothOutline, type GearShape, type ToothForm } from './gear';
 import { circlePoints, type Profile } from './profile';
 
 export interface RingParams {
@@ -15,6 +15,11 @@ export interface RingParams {
   teeth: number;
   /** Wandstärke außerhalb des Zahnfußes in mm */
   rim: number;
+  /**
+   * Profilverschiebung x. Das Hohlrad bekommt dieselbe Verschiebung wie das Ritzel,
+   * dann bleibt der Achsabstand (r_Hohlrad − r_Ritzel) unverändert.
+   */
+  shift?: number;
   flankSteps?: number;
 }
 
@@ -46,9 +51,10 @@ export function buildRing(p: RingParams): RingGear {
   const alpha = (p.pressureAngleDeg * Math.PI) / 180;
   const r = (m * p.teeth) / 2;
   const rb = r * Math.cos(alpha);
+  const x = p.shift ?? 0;
   // Zahnköpfe innen nicht unter den Grundkreis ziehen: darunter gibt es keine Evolvente
-  const tip = Math.max(r - m, rb);
-  const space = makeToothForm(p.teeth, m, alpha, (Math.PI * m) / 2 + p.backlash, r + m * (1 + p.clearance), tip);
+  const tip = Math.max(r - m * (1 - x), rb);
+  const space = makeToothForm(p.teeth, m, alpha, (Math.PI * m) / 2 + 2 * x * m * Math.tan(alpha) + p.backlash, r + m * (1 + p.clearance + x), tip);
   const outerRadius = space.tipRadius + p.rim;
   return {
     params: p,
@@ -119,17 +125,15 @@ export function ringPairInfo(pinion: GearShape, ring: RingGear): RingPairInfo {
   const approach = Math.min(ring.pitchRadius * Math.sin(alpha) - l2, pinion.dims.pitchRadius * Math.sin(alpha));
   const contactRatio = (approach + l1 - pinion.dims.pitchRadius * Math.sin(alpha)) / (Math.PI * m * Math.cos(alpha));
   const interference = ringInterference(pinion, ring, a);
-  const zMin = Math.round(2 / Math.sin(alpha) ** 2);
   if (interference > 0.05 * m) {
     warnings.push(
       `Ritzel und Hohlrad stoßen beim Drehen aneinander (bis ${fmt(interference)} mm), das Getriebe würde klemmen. ` +
-        `Abhilfe: Zähnezahlen weiter auseinander wählen (Hohlrad mindestens 8 Zähne mehr als das Ritzel)${z1 < zMin ? `, mindestens ${zMin} Zähne am Ritzel` : ''}, mehr Flankenspiel oder einen größeren Eingriffswinkel.`,
+        `Abhilfe: Zähnezahlen weiter auseinander wählen (Hohlrad mindestens 8 Zähne mehr als das Ritzel), Profilverschiebung, mehr Flankenspiel oder einen größeren Eingriffswinkel.`,
     );
   } else if (interference > 0.02 * m) {
     warnings.push(`Ritzel und Hohlrad streifen sich leicht (bis ${fmt(interference)} mm). Etwas mehr Flankenspiel behebt das.`);
-  } else if (z1 < zMin) {
-    warnings.push(`Ritzel: Unter ${zMin} Zähnen kommt es bei ${pinion.params.pressureAngleDeg}° zu Unterschnitt. Das Rad läuft trotzdem, ist aber am Zahnfuß schwächer.`);
   }
-  if (contactRatio < 1.2) warnings.push(`Profilüberdeckung ${contactRatio.toFixed(2)} ist niedrig (empfohlen ≥ 1,2).`);
+  warnings.push(...gearWarnings(pinion, 'Ritzel'));
+  if (contactRatio < 1.2) warnings.push(`Profilüberdeckung ${contactRatio.toFixed(2).replace('.', ',')} ist niedrig (empfohlen ≥ 1,2).`);
   return { centerDistance: a, ratio: z2 / z1, contactRatio, interference, warnings };
 }

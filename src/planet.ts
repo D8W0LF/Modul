@@ -14,7 +14,11 @@ export const MAX_PLANETS = 12;
 
 export interface PlanetParams {
   common: CommonParams;
-  sun: { teeth: number; bore: number };
+  /**
+   * Profilverschiebung x der Sonne. Planeten und Hohlrad bekommen −x, damit alle Achsabstände
+   * gleich bleiben (V-Null-Getriebe): kleine Sonnen ohne Unterschnitt.
+   */
+  sun: { teeth: number; bore: number; shift?: number };
   planet: { teeth: number; bore: number; count: number };
   /** Wandstärke des Hohlrads außerhalb des Zahnfußes */
   ringRim: number;
@@ -58,7 +62,7 @@ export const ringTeethOf = (p: PlanetParams) => p.sun.teeth + 2 * p.planet.teeth
 export function validatePlanet(p: PlanetParams): string[] {
   const e: string[] = [];
   e.push(...validateGear({ ...p.common, ...p.sun }).map((x) => `Sonnenrad: ${x}`));
-  e.push(...validateGear({ ...p.common, teeth: p.planet.teeth, bore: p.planet.bore }).map((x) => `Planeten: ${x}`));
+  e.push(...validateGear({ ...p.common, teeth: p.planet.teeth, bore: p.planet.bore, shift: -(p.sun.shift ?? 0) }).map((x) => `Planeten: ${x}`));
   if (!Number.isInteger(p.planet.count) || p.planet.count < 2 || p.planet.count > MAX_PLANETS)
     e.push(`Anzahl der Planeten muss eine ganze Zahl zwischen 2 und ${MAX_PLANETS} sein.`);
   if (e.length) return e;
@@ -108,8 +112,9 @@ export function buildPlanet(p: PlanetParams): PlanetGearbox {
   const zs = p.sun.teeth, zp = p.planet.teeth, n = p.planet.count;
   const zr = ringTeethOf(p);
   const sun = buildGear({ ...p.common, ...p.sun });
-  const planet = buildGear({ ...p.common, teeth: zp, bore: p.planet.bore });
-  const ring = buildRing({ ...p.common, teeth: zr, rim: p.ringRim });
+  const xs = p.sun.shift ?? 0;
+  const planet = buildGear({ ...p.common, teeth: zp, bore: p.planet.bore, shift: -xs });
+  const ring = buildRing({ ...p.common, teeth: zr, rim: p.ringRim, shift: -xs });
   const a = sun.dims.pitchRadius + planet.dims.pitchRadius;
   const angles = planetAngles(zs, zr, n);
   const evenlySpaced = evenlyAssemblable(zs, zp, n);

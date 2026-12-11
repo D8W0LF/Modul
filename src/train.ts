@@ -3,7 +3,7 @@
  * vorhandenen Welle und einem Rad auf einer neuen Welle. Rad der Stufe k und Ritzel der
  * Stufe k+1 sitzen fest auf derselben Welle (Doppelrad) und liegen in benachbarten Ebenen.
  */
-import { buildGear, pairInfo, validateGear, type GearParams, type GearShape, type PairInfo } from './gear';
+import { buildGear, buildPair, gearWarnings, pairInfo, validateGear, type GearParams, type GearShape, type PairInfo } from './gear';
 
 export const MAX_STAGES = 6;
 
@@ -18,12 +18,15 @@ export interface StageParams {
   bore: number;
   /** Richtung von der vorhandenen zur neuen Welle in Grad (0° = nach rechts, 90° = nach oben) */
   angleDeg: number;
+  /** Profilverschiebung des Ritzels (in Stufe 1 ignoriert, dort gilt `input.shift`) und des Rads */
+  pinionShift?: number;
+  gearShift?: number;
 }
 
 export interface TrainParams {
   common: CommonParams;
   /** Rad 1 auf der Antriebswelle */
-  input: { teeth: number; bore: number };
+  input: { teeth: number; bore: number; shift?: number };
   /** 0 Stufen = einzelnes Zahnrad */
   stages: StageParams[];
 }
@@ -76,16 +79,16 @@ export function validateTrain(p: TrainParams): string[] {
   const errors: string[] = [];
   const n = p.stages.length;
   if (n > MAX_STAGES) errors.push(`Höchstens ${MAX_STAGES} Stufen.`);
-  const check = (label: string, teeth: number, bore: number) =>
-    errors.push(...validateGear({ ...p.common, teeth, bore }).map((e) => `${label}: ${e}`));
-  check(n === 0 ? 'Rad 1' : labels(0, n).pinion, p.input.teeth, p.input.bore);
+  const check = (label: string, teeth: number, bore: number, shift = 0) =>
+    errors.push(...validateGear({ ...p.common, teeth, bore, shift }).map((e) => `${label}: ${e}`));
+  check(n === 0 ? 'Rad 1' : labels(0, n).pinion, p.input.teeth, p.input.bore, p.input.shift);
   p.stages.forEach((s, k) => {
     const l = labels(k, n);
     if (k > 0) {
       // Ritzel sitzt auf derselben Welle wie das Rad der vorigen Stufe → deren Bohrung
-      check(l.pinion, s.pinionTeeth, p.stages[k - 1].bore);
+      check(l.pinion, s.pinionTeeth, p.stages[k - 1].bore, s.pinionShift);
     }
-    check(l.gear, s.gearTeeth, s.bore);
+    check(l.gear, s.gearTeeth, s.bore, s.gearShift);
     if (!Number.isFinite(s.angleDeg)) errors.push(`Stufe ${k + 1}: Richtung muss eine Zahl sein.`);
   });
   // Doppelte Meldungen (z. B. gleiche Welle) zusammenfassen
@@ -99,21 +102,22 @@ export function buildTrain(p: TrainParams): GearTrain {
   const gears: TrainGear[] = [];
   const shafts: Shaft[] = [];
   const stages: TrainStage[] = [];
-  const addGear = (teeth: number, bore: number, shaft: number, layer: number, label: string) => {
-    gears.push({ gear: buildGear({ ...p.common, teeth, bore }), shaft, layer, label });
-    shafts[shaft].gears.push(gears.length - 1);
-    return gears.length - 1;
-  };
-
   shafts.push({ x: 0, y: 0, bore: p.input.bore, gears: [] });
-  let driver = addGear(p.input.teeth, p.input.bore, 0, 0, labels(0, n).pinion);
+  const inputParams: GearParams = { ...p.common, teeth: p.input.teeth, bore: p.input.bore, shift: p.input.shift ?? 0 };
+  if (n === 0) {
+    gears.push({ gear: buildGear(inputParams), shaft: 0, layer: 0, label: labels(0, n).pinion });
+    shafts[0].gears.push(0);
+  }
   let totalRatio = 1;
   p.stages.forEach((s, k) => {
     const l = labels(k, n);
-    if (k > 0) driver = addGear(s.pinionTeeth, shafts[k].bore, k, k, l.pinion);
+    const pinionParams: GearParams = k === 0 ? inputParams : { ...p.common, teeth: s.pinionTeeth, bore: shafts[k].bore, shift: s.pinionShift ?? 0 };
+    const [pinion, g] = buildPair(pinionParams, { ...p.common, teeth: s.gearTeeth, bore: s.bore, shift: s.gearShift ?? 0 });
+    gears.push({ gear: pinion, shaft: k, layer: k, label: l.pinion });
+    const driver = gears.length - 1;
+    shafts[k].gears.push(driver);
     const angle = (s.angleDeg * Math.PI) / 180;
-    const g = buildGear({ ...p.common, teeth: s.gearTeeth, bore: s.bore });
-    const info = pairInfo(gears[driver].gear, g);
+    const info = pairInfo(pinion, g);
     const from = shafts[k];
     shafts.push({ x: from.x + info.centerDistance * Math.cos(angle), y: from.y + info.centerDistance * Math.sin(angle), bore: s.bore, gears: [] });
     gears.push({ gear: g, shaft: k + 1, layer: k, label: l.gear });
@@ -132,6 +136,7 @@ export function buildTrain(p: TrainParams): GearTrain {
       else warnings.push(prefix + w);
     }
   });
+  if (n === 0) warnings.push(...gearWarnings(gears[0].gear, 'Rad 1'));
   warnings.push(...collisionWarnings(gears, shafts));
 
   return { params: p, gears, shafts, stages, totalRatio, outputReversed: n % 2 === 1, warnings };
