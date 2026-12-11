@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { buildGear, type GearParams, type Point } from '../src/gear';
 import { offsetPolygon, signedArea } from '../src/offset';
-import { buildTrain, shaftRotations, trainPlate, validateTrain, type TrainParams } from '../src/train';
+import { buildTrain, plateProfile, shaftRotations, trainPlate, validateTrain, type TrainParams } from '../src/train';
+import { trainScene } from '../src/scene';
 import { layoutForCutting } from '../src/export/layout';
 import { gearsToSvg } from '../src/export/svg';
 import { gearsToDxf } from '../src/export/dxf';
@@ -207,5 +208,27 @@ describe('Zuschnitt-Layout', () => {
     const shaft = t.shafts[1].gears.map((i) => t.gears[i]);
     const both = stackedGearsToStl(shaft.map((g) => g.gear), shaft.map((g) => g.layer), 5);
     expect(tri(both)).toBe(tri(gearToStl(shaft[0].gear, 5)) + tri(gearToStl(shaft[1].gear, 5)));
+  });
+});
+
+describe('Halteplatten in 3D', () => {
+  const t = buildTrain(train2);
+
+  it('Bohrungen der Platte liegen genau auf den Wellen', () => {
+    const p = plateProfile(trainPlate(t));
+    for (const s of t.shafts) expect(p.holes.some((h) => Math.hypot(h.cx - s.x, h.cy - s.y) < 1e-9 && h.r === s.bore / 2)).toBe(true);
+  });
+
+  it('Platten liegen unter und über den Rädern, nur mit Schalter', () => {
+    const sc = trainScene(t, true);
+    const plates = sc.items.filter((it) => it.plate);
+    expect(plates.map((it) => it.layer)).toEqual([-1, t.stages.length]);
+    expect(plates.every((it) => it.hidden)).toBe(true);
+    expect(sc.pose(1)).toHaveLength(sc.items.length);
+    expect(sc.stl.at(-1)!.label).toContain('Halteplatte');
+    expect(sc.shafts3d).toHaveLength(t.shafts.length);
+    expect(trainScene(t, false).items.some((it) => it.plate)).toBe(false);
+    // Platten ändern den 2D-Ausschnitt nicht
+    expect(sc.bounds).toEqual(trainScene(t, false).bounds);
   });
 });

@@ -60,3 +60,5 @@ label.check { justify-content: flex-start; }
 [data-modes][hidden] { display: none !important; }
 [data-helix][hidden] { display: none !important; }
 .hint { margin: 0 0 8px; color: #4b5563; font-size: 13px; }
+.toggles { display: flex; gap: 16px; }
+.toggles label[hidden] { display: none; }

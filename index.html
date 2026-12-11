@@ -121,7 +121,10 @@
           <button data-view="2d" class="active">2D</button>
           <button data-view="3d">3D</button>
         </div>
-        <label class="inline"><input id="animate" type="checkbox" checked /> Animation</label>
+        <div class="toggles">
+          <label class="inline" id="platesToggle" title="Halteplatten bzw. Planetenträger und Wellen in der 3D-Ansicht zeigen" hidden><input id="showPlates" type="checkbox" checked /> Platten zeigen</label>
+          <label class="inline"><input id="animate" type="checkbox" checked /> Animation</label>
+        </div>
       </nav>
       <div id="view2d" class="view"><svg id="svg2d"></svg></div>
       <div id="view3d" class="view" hidden></div>

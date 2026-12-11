@@ -6,7 +6,7 @@ import { buildGear, type GearShape } from './gear';
 import type { Helix } from './export/stl';
 import { buildRack, rackPairInfo, rackPinionAngle, type Rack } from './rack';
 import { buildRing, ringAngle, ringPairInfo, type RingGear } from './ring';
-import { shaftRotations, trainPlate, type GearTrain, type CommonParams } from './train';
+import { plateProfile, shaftRotations, trainPlate, type GearTrain, type CommonParams } from './train';
 import { toProfile, bounds, type Bounds, type Profile, type Shape } from './profile';
 import type { Plate } from './train';
 import { buildPlanet, planetPose, PART_NAMES, type PlanetGearbox, type PlanetParams } from './planet';
@@ -22,8 +22,10 @@ export interface SceneItem {
   mark: boolean;
   /** Teilkreis (gestrichelt) bzw. Teillinie der Zahnstange */
   pitch?: { circle: number } | { line: [number, number] };
-  /** Nur für Export (STL), nicht in der Vorschau zeigen */
+  /** Nicht in der 2D-Vorschau zeigen (in 3D nur, wenn es eine Platte ist) */
   hidden?: boolean;
+  /** Halte- oder Trägerplatte: in 3D halbtransparent und per Schalter ausblendbar */
+  plate?: boolean;
   /** eigene Farbe statt der Radfarbe (z. B. grau für den Träger) */
   color?: string;
   /** Richtung der Schrägverzahnung: +1 oder −1 (kämmende Außenräder haben entgegengesetzte Richtung) */
@@ -79,6 +81,8 @@ export interface Scene {
   name: string;
   /** Welle(n) beschriften */
   shaftLabels: { x: number; y: number; text: string }[];
+  /** Wellen für die 3D-Vorschau (Radius in mm); gehen durch alle Ebenen, mit den Platten ein-/ausgeblendet */
+  shafts3d?: { x: number; y: number; r: number }[];
 }
 
 const dec = (n: number, d = 2) => n.toFixed(d).replace('.', ',');
@@ -109,6 +113,10 @@ const gearItem = (g: GearShape, x: number, y: number, layer: number, label: stri
 
 const xs = (g: GearShape) => dec(g.params.shift ?? 0);
 const shifted = (...g: GearShape[]) => g.some((x) => (x.params.shift ?? 0) !== 0);
+
+/** Farbe der Halte- und Trägerplatten */
+const PLATE_COLOR = '#9ca3af';
+const CARRIER_COLOR = PLATE_COLOR;
 
 // ---------- Stirnräder / mehrstufig ----------
 export function trainScene(t: GearTrain, withPlate: boolean): Scene {
@@ -152,14 +160,23 @@ export function trainScene(t: GearTrain, withPlate: boolean): Scene {
   }
   const multi = t.stages.length > 1;
   const pre = `zahnrad_${prefix(t.params.common.module)}`;
+  // Halteplatten unter und über den Rädern (nur 3D und STL; in 2D würden sie alles verdecken)
+  const plate = withPlate && t.stages.length > 0 ? trainPlate(t) : undefined;
+  const iPlate = items.length;
+  if (plate) {
+    const shape = plateProfile(plate);
+    for (const [layer, label] of [[-1, 'Halteplatte unten'], [t.stages.length, 'Halteplatte oben']] as const)
+      items.push({ shape, x: 0, y: 0, layer, label, mark: false, hidden: true, plate: true, color: PLATE_COLOR });
+  }
+  const bounds = itemBounds(items);
   return {
     items,
     pose: (angle) => {
       const r = shaftRotations(t, angle);
-      return t.gears.map((gg) => ({ rot: r[gg.shaft], dx: 0, dy: 0 }));
+      return items.map((_, i) => (i < t.gears.length ? { rot: r[t.gears[i].shaft], dx: 0, dy: 0 } : { rot: 0, dx: 0, dy: 0 }));
     },
-    bounds: itemBounds(items),
-    layoutKey: 'train:' + t.gears.map((x) => x.shaft).join() + t.stages.map((s) => s.angle).join(),
+    bounds,
+    layoutKey: (plate ? 'train+plate:' : 'train:') + t.gears.map((x) => x.shaft).join() + t.stages.map((s) => s.angle).join(),
     info: rows,
     warnings: t.warnings,
     stl: t.shafts.map((s, j) => {
@@ -170,10 +187,11 @@ export function trainScene(t: GearTrain, withPlate: boolean): Scene {
         file: `${pre}_${z.map((n) => `z${n}`).join('-')}.stl`,
         items: s.gears,
       };
-    }),
-    cut: { shapes: t.gears.map((x) => x.gear), plate: withPlate && t.stages.length > 0 ? trainPlate(t) : undefined },
+    }).concat(plate ? [{ label: 'STL Halteplatte (2×)', title: 'Halteplatte mit Wellenbohrungen und M3-Löchern, 2-mal drucken', file: `${pre}_halteplatte.stl`, items: [iPlate] }] : []),
+    cut: { shapes: t.gears.map((x) => x.gear), plate },
     name: `${pre}_${t.gears.map((x) => `z${x.gear.params.teeth}`).join('-')}`,
     shaftLabels: t.shafts.length < 3 ? [] : t.shafts.map((s, j) => ({ x: s.x, y: s.y, text: String(j + 1) })),
+    shafts3d: plate ? t.shafts.filter((s) => s.bore > 0).map((s) => ({ x: s.x, y: s.y, r: s.bore / 2 })) : undefined,
   };
 }
 
@@ -294,7 +312,6 @@ export function ringScene(p: RingSceneParams): Scene & { ring: RingGear; pinion:
 }
 
 // ---------- Planetengetriebe ----------
-const CARRIER_COLOR = '#9ca3af';
 export function planetScene(p: PlanetParams, withCarrier: boolean): Scene & { gearbox: PlanetGearbox } {
   const g = buildPlanet(p);
   const n = p.planet.count;
@@ -303,8 +320,8 @@ export function planetScene(p: PlanetParams, withCarrier: boolean): Scene & { ge
     { shape: g.ring.profile, x: 0, y: 0, layer: 0, label: 'Hohlrad', mark: true, pitch: { circle: g.ring.pitchRadius }, hand: -1 },
     gearItem(g.sun, 0, 0, 0, 'Sonnenrad'),
     ...g.planetAngles.map((phi, k) => gearItem(g.planet, a * Math.cos(phi), a * Math.sin(phi), 0, `Planet ${k + 1}`, -1)),
-    { shape: g.carrierOut, x: 0, y: 0, layer: -1, label: 'Planetenträger', mark: false, color: CARRIER_COLOR },
-    { shape: g.carrierIn, x: 0, y: 0, layer: 1, label: 'Planetenträger (Antriebsseite)', mark: false, hidden: true, color: CARRIER_COLOR },
+    { shape: g.carrierOut, x: 0, y: 0, layer: -1, label: 'Planetenträger', mark: false, plate: true, color: CARRIER_COLOR },
+    { shape: g.carrierIn, x: 0, y: 0, layer: 1, label: 'Planetenträger (Antriebsseite)', mark: false, hidden: true, plate: true, color: CARRIER_COLOR },
   ];
   const iCarrier = n + 2;
   const zs = p.sun.teeth, zp = p.planet.teeth, zr = g.ringTeeth;

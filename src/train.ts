@@ -4,6 +4,7 @@
  * Stufe k+1 sitzen fest auf derselben Welle (Doppelrad) und liegen in benachbarten Ebenen.
  */
 import { buildGear, buildPair, gearWarnings, pairInfo, validateGear, type GearParams, type GearShape, type PairInfo } from './gear';
+import type { Profile } from './profile';
 
 export const MAX_STAGES = 6;
 
@@ -184,6 +185,9 @@ export function shaftRotations(t: GearTrain, inputAngle: number): number[] {
 export interface Plate {
   width: number;
   height: number;
+  /** Lage der linken unteren Ecke im Getriebe (Welle 1 liegt bei 0, 0) */
+  x: number;
+  y: number;
   /** Lochmittelpunkte relativ zur linken unteren Ecke */
   holes: { cx: number; cy: number; r: number }[];
 }
@@ -203,5 +207,16 @@ export function trainPlate(t: GearTrain, margin = 8, mountHole = 3.2, mountInset
   const m = mountHole / 2;
   for (const [cx, cy] of [[mountInset, mountInset], [width - mountInset, mountInset], [width - mountInset, height - mountInset], [mountInset, height - mountInset]])
     holes.push({ cx, cy, r: m });
-  return { width, height, holes };
+  return { width, height, x: minX, y: minY, holes };
+}
+
+/** Halteplatte als Bauteil in Getriebekoordinaten (für 3D-Vorschau und STL). */
+export function plateProfile(p: Plate): Profile {
+  const { x, y, width: w, height: h } = p;
+  return {
+    kind: 'profile',
+    outline: [[x, y], [x + w, y], [x + w, y + h], [x, y + h]],
+    inner: [],
+    holes: p.holes.map((c) => ({ cx: x + c.cx, cy: y + c.cy, r: c.r })),
+  };
 }
