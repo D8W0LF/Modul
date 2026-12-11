@@ -6,6 +6,7 @@ import { validateRing } from './ring';
 import { itemHelix, mm, planetScene, rackScene, ringScene, trainScene, type HelixSettings, type Scene, type ToothStyle } from './scene';
 import { validatePlanet, ringTeethOf, type PlanetFixed, type PlanetParams } from './planet';
 import { toProfile } from './profile';
+import type { BoreKind, FeatureSettings } from './hub';
 import { gearsToSvg } from './export/svg';
 import { gearsToDxf } from './export/dxf';
 import { stackedGearsToStl } from './export/stl';
@@ -127,6 +128,13 @@ function readForm() {
     kerf: num('kerf'), sheetWidth: num('sheetWidth'),
     plates: fd.get('plates') === 'on',
     helix: { style, angleDeg: num('helixAngle') } satisfies HelixSettings,
+    features: {
+      boreKind: (['round', 'd', 'key'].includes(String(fd.get('boreKind'))) ? fd.get('boreKind') : 'round') as BoreKind,
+      flatDepth: num('flatDepth'),
+      hub: fd.get('hubOn') === 'on' ? { diameter: num('hubDiameter'), height: num('hubHeight'), screw: num('hubScrew') } : { diameter: 0, height: 0, screw: 0 },
+      scope: fd.get('featureScope') === 'all' ? 'all' : 'input',
+      spokes: { count: num('spokes'), web: num('spokeWeb') },
+    } satisfies FeatureSettings,
   };
 }
 
@@ -163,6 +171,9 @@ function update() {
   const zr = ringTeethOf(f.planet);
   document.querySelector('#planetRingTeeth')!.textContent = Number.isFinite(zr) ? String(zr) : '–';
   document.querySelectorAll<HTMLElement>('[data-helix]').forEach((el) => (el.hidden = f.helix.style === 'straight'));
+  document.querySelectorAll<HTMLElement>('[data-bore]').forEach((el) => (el.hidden = el.dataset.bore !== f.features.boreKind));
+  document.querySelectorAll<HTMLElement>('[data-hub]').forEach((el) => (el.hidden = !(f.features.hub.diameter > 0)));
+  document.querySelectorAll<HTMLElement>('[data-spokes]').forEach((el) => (el.hidden = !(f.features.spokes.count > 0)));
   document.querySelector('#shift1Label')!.firstChild!.textContent =
     f.mode === 'ring' ? 'Profilverschiebung x (auch Hohlrad) ' : f.mode === 'planet' ? 'Profilverschiebung x (Planeten/Hohlrad: −x) ' : 'Profilverschiebung x ';
   form.querySelectorAll<HTMLInputElement>('[name=teeth2],[name=bore2],[name=shift2]').forEach((el) => (el.disabled = !f.pair));
@@ -188,26 +199,25 @@ function update() {
     ...(f.kerf >= 0 && f.kerf <= 1 ? [] : ['Schnittbreite muss zwischen 0 und 1 mm liegen.']),
     ...(f.sheetWidth > 0 ? [] : ['Materialbreite muss größer als 0 sein.']),
   ];
-  errorsEl.hidden = errors.length === 0;
-  errorsEl.innerHTML = errors.map(escape).join('<br>');
-  document.querySelectorAll<HTMLButtonElement>('[data-export]').forEach((b) => (b.disabled = errors.length > 0));
-  if (errors.length) return;
+  if (errors.length) return showErrors(errors);
 
   const pinion = { teeth: f.params.input.teeth, bore: f.params.input.bore, shift: f.params.input.shift };
   let rackLength = 0;
   let planetDiameter = 0;
   let scene: Scene;
   if (f.mode === 'rack') {
-    const rs = rackScene({ common: f.params.common, pinion, rack: f.rack });
+    const rs = rackScene({ common: f.params.common, pinion, rack: f.rack }, f.features);
     rackLength = rs.rack.xMax - rs.rack.xMin;
     scene = rs;
   } else if (f.mode === 'planet') {
-    const ps = planetScene(f.planet, f.carrier);
+    const ps = planetScene(f.planet, f.carrier, f.features);
     planetDiameter = 2 * ps.gearbox.ring.outerRadius;
     scene = ps;
   }
-  else if (f.mode === 'ring') scene = ringScene({ common: f.params.common, pinion, ring: f.ring });
-  else scene = trainScene(buildTrain(f.params), f.plates);
+  else if (f.mode === 'ring') scene = ringScene({ common: f.params.common, pinion, ring: f.ring }, f.features);
+  else scene = trainScene(buildTrain(f.params), f.plates, f.features, f.thickness);
+  showErrors(scene.errors);
+  if (scene.errors.length) return;
   const warnings = [...scene.warnings];
   {
     if (planetDiameter > f.sheetWidth)
@@ -254,6 +264,12 @@ function update() {
 }
 
 const dec = (n: number, d = 2) => n.toFixed(d).replace('.', ',');
+
+function showErrors(errors: string[]) {
+  errorsEl.hidden = errors.length === 0;
+  errorsEl.innerHTML = errors.map(escape).join('<br>');
+  document.querySelectorAll<HTMLButtonElement>('[data-export]').forEach((b) => (b.disabled = errors.length > 0));
+}
 
 function renderInfo(rows: string[][]) {
   const cols = rows[0].length;
@@ -320,8 +336,9 @@ function draw2d() {
         mark.setAttribute('x1', String(inner + (outerR - inner) * 0.6));
         mark.setAttribute('x2', String(outerR * 0.97));
       } else {
-        mark.setAttribute('x1', String(p.holes[0]?.r ?? 0));
-        mark.setAttribute('x2', String(('kind' in it.shape ? 0 : it.shape.dims.rootRadius) * 0.8));
+        const g = 'kind' in it.shape ? undefined : it.shape;
+        mark.setAttribute('x1', String(g?.features?.boreExtent ?? p.holes[0]?.r ?? 0));
+        mark.setAttribute('x2', String(g?.features?.innerRing ?? (g ? g.dims.rootRadius * 0.8 : 0)));
       }
       mark.setAttribute('stroke', color);
       mark.setAttribute('stroke-width', String(sw * 2));
