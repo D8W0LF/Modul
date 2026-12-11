@@ -3,6 +3,7 @@
  * Teile mit Lage, Bewegung, Kennwerten, Warnungen, STL-Teilen und Zuschnittteilen.
  */
 import { buildGear, type GearShape } from './gear';
+import type { Helix } from './export/stl';
 import { buildRack, rackPairInfo, rackPinionAngle, type Rack } from './rack';
 import { buildRing, ringAngle, ringPairInfo, type RingGear } from './ring';
 import { shaftRotations, trainPlate, type GearTrain, type CommonParams } from './train';
@@ -25,6 +26,27 @@ export interface SceneItem {
   hidden?: boolean;
   /** eigene Farbe statt der Radfarbe (z. B. grau für den Träger) */
   color?: string;
+  /** Richtung der Schrägverzahnung: +1 oder −1 (kämmende Außenräder haben entgegengesetzte Richtung) */
+  hand?: 1 | -1;
+}
+
+export type ToothStyle = 'straight' | 'helical' | 'herringbone';
+export interface HelixSettings {
+  style: ToothStyle;
+  /** Schrägungswinkel β in Grad */
+  angleDeg: number;
+}
+
+/**
+ * Verdrehung eines Teils über die Höhe für Schräg- und Pfeilverzahnung.
+ * Zahnräder (Teilkreis) werden verdreht: tan β / r Radiant je mm. Die Zahnstange wird geschert: tan β mm je mm.
+ * Teile ohne Verzahnung (Träger) bleiben gerade.
+ */
+export function itemHelix(it: SceneItem, h: HelixSettings): Helix | undefined {
+  if (h.style === 'straight' || !(h.angleDeg > 0) || !it.pitch) return undefined;
+  const t = Math.tan((h.angleDeg * Math.PI) / 180) * (it.hand ?? 1);
+  const herringbone = h.style === 'herringbone';
+  return 'circle' in it.pitch ? { rate: t / it.pitch.circle, shear: false, herringbone } : { rate: t, shear: true, herringbone };
 }
 
 export interface Pose {
@@ -81,18 +103,24 @@ function itemBounds(items: SceneItem[]): Bounds {
   return b;
 }
 
-const gearItem = (g: GearShape, x: number, y: number, layer: number, label: string): SceneItem => ({
-  shape: g, x, y, layer, label, mark: true, pitch: { circle: g.dims.pitchRadius },
+const gearItem = (g: GearShape, x: number, y: number, layer: number, label: string, hand: 1 | -1 = 1): SceneItem => ({
+  shape: g, x, y, layer, label, mark: true, pitch: { circle: g.dims.pitchRadius }, hand,
 });
+
+const xs = (g: GearShape) => dec(g.params.shift ?? 0);
+const shifted = (...g: GearShape[]) => g.some((x) => (x.params.shift ?? 0) !== 0);
 
 // ---------- Stirnräder / mehrstufig ----------
 export function trainScene(t: GearTrain, withPlate: boolean): Scene {
-  const items = t.gears.map((g) => gearItem(g.gear, t.shafts[g.shaft].x, t.shafts[g.shaft].y, g.layer, g.label));
+  // treibendes Rad jeder Stufe rechtssteigend, getriebenes linkssteigend
+  const driven = new Set(t.stages.map((s) => s.driven));
+  const items = t.gears.map((g, i) => gearItem(g.gear, t.shafts[g.shaft].x, t.shafts[g.shaft].y, g.layer, g.label, driven.has(i) ? -1 : 1));
   const g = t.gears;
   const rows: string[][] = [];
   if (t.stages.length === 0) {
     const d = g[0].gear.dims;
     rows.push(['', 'Rad 1'], ['Teilkreis Ø', mm(2 * d.pitchRadius)], ['Kopfkreis Ø', mm(2 * d.tipRadius)], ['Fußkreis Ø', mm(2 * d.rootRadius)]);
+    if (shifted(g[0].gear)) rows.push(['Profilverschiebung x', xs(g[0].gear)]);
   } else if (t.stages.length === 1) {
     const [a, b] = [g[0].gear.dims, g[1].gear.dims];
     const st = t.stages[0].info;
@@ -101,14 +129,20 @@ export function trainScene(t: GearTrain, withPlate: boolean): Scene {
       ['Teilkreis Ø', mm(2 * a.pitchRadius), mm(2 * b.pitchRadius)],
       ['Kopfkreis Ø', mm(2 * a.tipRadius), mm(2 * b.tipRadius)],
       ['Fußkreis Ø', mm(2 * a.rootRadius), mm(2 * b.rootRadius)],
-      ['Achsabstand', mm(st.centerDistance)],
+      ...(shifted(g[0].gear, g[1].gear) ? [['Profilverschiebung x', xs(g[0].gear), xs(g[1].gear)]] : []),
+      ['Achsabstand', mm(st.centerDistance) + (Math.abs(st.centerDistance - st.nominalDistance) > 0.005 ? ` (ohne Verschiebung ${mm(st.nominalDistance)})` : '')],
       ['Übersetzung', `1 : ${dec(st.ratio, 3)}`],
       ['Profilüberdeckung', dec(st.contactRatio)],
     );
   } else {
     rows.push(['Stufe', 'Zähne', 'Achsabst.', 'Übers.']);
     t.stages.forEach((st, k) =>
-      rows.push([String(k + 1), `${g[st.driver].gear.params.teeth} → ${g[st.driven].gear.params.teeth}`, mm(st.info.centerDistance), `1 : ${dec(st.info.ratio)}`]),
+      rows.push([
+        String(k + 1),
+        [g[st.driver].gear, g[st.driven].gear].map((x) => String(x.params.teeth) + (shifted(x) ? ` (x ${xs(x)})` : '')).join(' → '),
+        mm(st.info.centerDistance),
+        `1 : ${dec(st.info.ratio)}`,
+      ]),
     );
     rows.push(['Gesamtübersetzung', `1 : ${dec(t.totalRatio, 3)}`]);
     rows.push(['Abtrieb dreht', t.outputReversed ? 'entgegen dem Antrieb' : 'wie der Antrieb']);
@@ -146,7 +180,7 @@ export function trainScene(t: GearTrain, withPlate: boolean): Scene {
 // ---------- Zahnstange + Ritzel ----------
 export interface RackSceneParams {
   common: CommonParams;
-  pinion: { teeth: number; bore: number };
+  pinion: { teeth: number; bore: number; shift?: number };
   rack: { teeth: number; back: number };
 }
 
@@ -160,7 +194,7 @@ export function rackScene(p: RackSceneParams): Scene & { rack: Rack; pinion: Gea
   const amp = travel ? (info.travelMax - info.travelMin) / 2 : 0;
   const items: SceneItem[] = [
     { shape: rack.profile, x: 0, y: 0, layer: 0, label: 'Zahnstange', mark: false, pitch: { line: [rack.xMin, rack.xMax] } },
-    gearItem(pinion, mid, r1, 0, 'Ritzel'),
+    gearItem(pinion, mid, info.centerHeight, 0, 'Ritzel'),
   ];
   const b = itemBounds(items);
   b.minX = Math.min(b.minX, mid - amp - pinion.dims.tipRadius);
@@ -186,6 +220,7 @@ export function rackScene(p: RackSceneParams): Scene & { rack: Rack; pinion: Gea
       ['Teilkreis Ø', mm(2 * r1)],
       ['Kopfkreis Ø', mm(2 * pinion.dims.tipRadius)],
       ['Fußkreis Ø', mm(2 * pinion.dims.rootRadius)],
+      ...(shifted(pinion) ? [['Profilverschiebung x', xs(pinion)]] : []),
       ['', 'Zahnstange'],
       ['Länge', mm(length)],
       ['Höhe gesamt', mm(rack.tipY - rack.bottomY)],
@@ -210,13 +245,14 @@ export function rackScene(p: RackSceneParams): Scene & { rack: Rack; pinion: Gea
 // ---------- Hohlrad + Ritzel ----------
 export interface RingSceneParams {
   common: CommonParams;
-  pinion: { teeth: number; bore: number };
+  pinion: { teeth: number; bore: number; shift?: number };
   ring: { teeth: number; rim: number };
 }
 
 export function ringScene(p: RingSceneParams): Scene & { ring: RingGear; pinion: GearShape } {
   const pinion = buildGear({ ...p.common, ...p.pinion });
-  const ring = buildRing({ ...p.common, ...p.ring });
+  // Hohlrad mit derselben Profilverschiebung wie das Ritzel: Achsabstand bleibt gleich
+  const ring = buildRing({ ...p.common, ...p.ring, shift: p.pinion.shift ?? 0 });
   const info = ringPairInfo(pinion, ring);
   const a = info.centerDistance;
   const items: SceneItem[] = [
@@ -240,6 +276,7 @@ export function ringScene(p: RingSceneParams): Scene & { ring: RingGear; pinion:
       ['Kopfkreis Ø', mm(2 * pinion.dims.tipRadius), mm(2 * ring.tipRadius)],
       ['Fußkreis Ø', mm(2 * pinion.dims.rootRadius), mm(2 * ring.rootRadius)],
       ['Außen Ø', '', mm(2 * ring.outerRadius)],
+      ...(shifted(pinion) ? [['Profilverschiebung x', xs(pinion), xs(pinion)]] : []),
       ['Achsabstand', mm(a)],
       ['Übersetzung', `1 : ${dec(info.ratio, 3)}`],
       ['Hohlrad dreht', 'wie das Ritzel'],
@@ -263,9 +300,9 @@ export function planetScene(p: PlanetParams, withCarrier: boolean): Scene & { ge
   const n = p.planet.count;
   const a = g.centerDistance;
   const items: SceneItem[] = [
-    { shape: g.ring.profile, x: 0, y: 0, layer: 0, label: 'Hohlrad', mark: true, pitch: { circle: g.ring.pitchRadius } },
+    { shape: g.ring.profile, x: 0, y: 0, layer: 0, label: 'Hohlrad', mark: true, pitch: { circle: g.ring.pitchRadius }, hand: -1 },
     gearItem(g.sun, 0, 0, 0, 'Sonnenrad'),
-    ...g.planetAngles.map((phi, k) => gearItem(g.planet, a * Math.cos(phi), a * Math.sin(phi), 0, `Planet ${k + 1}`)),
+    ...g.planetAngles.map((phi, k) => gearItem(g.planet, a * Math.cos(phi), a * Math.sin(phi), 0, `Planet ${k + 1}`, -1)),
     { shape: g.carrierOut, x: 0, y: 0, layer: -1, label: 'Planetenträger', mark: false, color: CARRIER_COLOR },
     { shape: g.carrierIn, x: 0, y: 0, layer: 1, label: 'Planetenträger (Antriebsseite)', mark: false, hidden: true, color: CARRIER_COLOR },
   ];
@@ -296,6 +333,7 @@ export function planetScene(p: PlanetParams, withCarrier: boolean): Scene & { ge
       ['Kopfkreis Ø', dec(2 * g.sun.dims.tipRadius), dec(2 * g.planet.dims.tipRadius), dec(2 * g.ring.tipRadius)],
       ['Fußkreis Ø', dec(2 * g.sun.dims.rootRadius), dec(2 * g.planet.dims.rootRadius), dec(2 * g.ring.rootRadius)],
       ['Außen Ø', '', '', dec(2 * g.ring.outerRadius)],
+      ...(shifted(g.sun) ? [['Profilverschiebung x', xs(g.sun), xs(g.planet), dec(g.ring.params.shift ?? 0)]] : []),
       ['Fest', PART_NAMES[p.fixed]],
       ['Antrieb', PART_NAMES[g.input]],
       ['Abtrieb', PART_NAMES[g.output]],

@@ -1,9 +1,9 @@
 import './style.css';
-import { validateGear } from './gear';
+import { MAX_SHIFT, minShift, suggestShift, validateGear } from './gear';
 import { buildTrain, MAX_STAGES, validateTrain, type StageParams, type TrainParams } from './train';
 import { validateRack } from './rack';
 import { validateRing } from './ring';
-import { planetScene, rackScene, ringScene, trainScene, type Scene } from './scene';
+import { itemHelix, mm, planetScene, rackScene, ringScene, trainScene, type HelixSettings, type Scene, type ToothStyle } from './scene';
 import { validatePlanet, ringTeethOf, type PlanetFixed, type PlanetParams } from './planet';
 import { toProfile } from './profile';
 import { gearsToSvg } from './export/svg';
@@ -34,6 +34,7 @@ interface State {
   kerf: number;
   sheetWidth: number;
   plates: boolean;
+  helix: HelixSettings;
 }
 let state: State | null = null;
 let view: '2d' | '3d' = '2d';
@@ -53,6 +54,8 @@ function renderStages(count: number) {
       <label title="Sitzt fest auf derselben Welle wie das Rad der vorigen Stufe (Doppelrad)">Ritzel Zähnezahl <input name="s${k}_pinion" type="number" step="1" min="6" value="12" /></label>
       <label title="Sitzt auf einer neuen Welle">Rad Zähnezahl <input name="s${k}_gear" type="number" step="1" min="6" value="24" /></label>
       <label title="Bohrung der neuen Welle">Bohrung Ø [mm] <input name="s${k}_bore" type="number" step="0.1" min="0" value="5" /></label>
+      <label title="Profilverschiebung x des Ritzels (0 = Normalverzahnung)">Ritzel Profilversch. x <input name="s${k}_pinionShift" type="number" step="0.05" min="-0.8" max="1.2" value="0" /></label>
+      <label title="Profilverschiebung x des Rads (0 = Normalverzahnung)">Rad Profilversch. x <input name="s${k}_gearShift" type="number" step="0.05" min="-0.8" max="1.2" value="0" /></label>
       <label title="Richtung von der vorigen zur neuen Welle: 0° = nach rechts, 90° = nach oben, 180° = nach links">Richtung [°] <input name="s${k}_angle" type="number" step="5" value="0" /></label>
       <button type="button" class="remove wide">Stufe ${k} entfernen</button>`;
     stagesEl.appendChild(fs);
@@ -84,14 +87,18 @@ function readForm() {
   const pair = fd.get('pair') === 'on';
   const stageCount = pair ? Math.max(1, num('stageCount') || 1) : 0;
   const stages: StageParams[] = [];
-  if (pair) stages.push({ pinionTeeth: num('teeth1'), gearTeeth: num('teeth2'), bore: num('bore2'), angleDeg: 0 });
+  if (pair) stages.push({ pinionTeeth: num('teeth1'), gearTeeth: num('teeth2'), bore: num('bore2'), angleDeg: 0, gearShift: num('shift2') });
   for (let k = 2; k <= stageCount; k++)
-    stages.push({ pinionTeeth: num(`s${k}_pinion`), gearTeeth: num(`s${k}_gear`), bore: num(`s${k}_bore`), angleDeg: num(`s${k}_angle`) });
+    stages.push({
+      pinionTeeth: num(`s${k}_pinion`), gearTeeth: num(`s${k}_gear`), bore: num(`s${k}_bore`), angleDeg: num(`s${k}_angle`),
+      pinionShift: num(`s${k}_pinionShift`), gearShift: num(`s${k}_gearShift`),
+    });
   const params: TrainParams = {
     common: { module: num('module'), pressureAngleDeg: num('pressureAngleDeg'), backlash: num('backlash'), clearance: num('clearance') },
-    input: { teeth: num('teeth1'), bore: num('bore1') },
+    input: { teeth: num('teeth1'), bore: num('bore1'), shift: num('shift1') },
     stages,
   };
+  const style = (['straight', 'helical', 'herringbone'].includes(String(fd.get('toothStyle'))) ? fd.get('toothStyle') : 'straight') as ToothStyle;
   const mode = (['gears', 'rack', 'ring', 'planet'].includes(String(fd.get('mode'))) ? fd.get('mode') : 'gears') as Mode;
   return {
     mode,
@@ -101,7 +108,7 @@ function readForm() {
     ring: { teeth: num('ringTeeth'), rim: num('ringRim') },
     planet: {
       common: params.common,
-      sun: { teeth: num('teeth1'), bore: num('bore1') },
+      sun: { teeth: num('teeth1'), bore: num('bore1'), shift: num('shift1') },
       planet: { teeth: num('planetTeeth'), bore: num('planetBore'), count: num('planetCount') },
       ringRim: num('planetRim'),
       carrierBore: num('carrierBore'),
@@ -111,6 +118,7 @@ function readForm() {
     thickness: num('thickness'),
     kerf: num('kerf'), sheetWidth: num('sheetWidth'),
     plates: fd.get('plates') === 'on',
+    helix: { style, angleDeg: num('helixAngle') } satisfies HelixSettings,
   };
 }
 
@@ -146,7 +154,10 @@ function update() {
     f.mode === 'gears' ? 'Rad 1 (Antrieb)' : f.mode === 'planet' ? 'Sonnenrad (Mitte)' : 'Ritzel (Antrieb)';
   const zr = ringTeethOf(f.planet);
   document.querySelector('#planetRingTeeth')!.textContent = Number.isFinite(zr) ? String(zr) : '–';
-  form.querySelectorAll<HTMLInputElement>('[name=teeth2],[name=bore2]').forEach((el) => (el.disabled = !f.pair));
+  document.querySelectorAll<HTMLElement>('[data-helix]').forEach((el) => (el.hidden = f.helix.style === 'straight'));
+  document.querySelector('#shift1Label')!.firstChild!.textContent =
+    f.mode === 'ring' ? 'Profilverschiebung x (auch Hohlrad) ' : f.mode === 'planet' ? 'Profilverschiebung x (Planeten/Hohlrad: −x) ' : 'Profilverschiebung x ';
+  form.querySelectorAll<HTMLInputElement>('[name=teeth2],[name=bore2],[name=shift2]').forEach((el) => (el.disabled = !f.pair));
   stagesEl.hidden = !f.pair || f.mode !== 'gears';
 
   const pinionErrors = () => validateGear({ ...f.params.common, ...f.params.input }).map((e) => `Ritzel: ${e}`);
@@ -165,6 +176,7 @@ function update() {
             ...(f.ring.teeth > f.params.input.teeth ? [] : ['Das Hohlrad braucht mehr Zähne als das Ritzel.']),
           ]),
     ...(f.thickness > 0 ? [] : ['Dicke muss größer als 0 sein.']),
+    ...(f.helix.style === 'straight' || (f.helix.angleDeg > 0 && f.helix.angleDeg <= 45) ? [] : ['Schrägungswinkel muss zwischen 1° und 45° liegen.']),
     ...(f.kerf >= 0 && f.kerf <= 1 ? [] : ['Schnittbreite muss zwischen 0 und 1 mm liegen.']),
     ...(f.sheetWidth > 0 ? [] : ['Materialbreite muss größer als 0 sein.']),
   ];
@@ -173,7 +185,7 @@ function update() {
   document.querySelectorAll<HTMLButtonElement>('[data-export]').forEach((b) => (b.disabled = errors.length > 0));
   if (errors.length) return;
 
-  const pinion = { teeth: f.params.input.teeth, bore: f.params.input.bore };
+  const pinion = { teeth: f.params.input.teeth, bore: f.params.input.bore, shift: f.params.input.shift };
   let rackLength = 0;
   let planetDiameter = 0;
   let scene: Scene;
@@ -195,15 +207,36 @@ function update() {
     if (rackLength > f.sheetWidth)
       warnings.push(`Lasercut: Die Zahnstange ist länger als die Materialbreite (${dec(f.sheetWidth, 0)} mm). Weniger Zähne wählen oder in mehreren Stücken schneiden.`);
   }
+  const helical = f.helix.style !== 'straight';
+  if (helical) {
+    const m = f.params.common.module;
+    const beta = (f.helix.angleDeg * Math.PI) / 180;
+    // Sprungüberdeckung je schräger Hälfte: b · tan β / (π · m)
+    const width = f.helix.style === 'herringbone' ? f.thickness / 2 : f.thickness;
+    scene.info.push(
+      ['', f.helix.style === 'herringbone' ? 'Pfeilverzahnung (3D)' : 'Schrägverzahnung (3D)'],
+      ['Schrägungswinkel β', `${dec(f.helix.angleDeg, 0)}°`],
+      ['Normalmodul', mm(m * Math.cos(beta))],
+      ['Sprungüberdeckung', dec((width * Math.tan(beta)) / (Math.PI * m))],
+    );
+    if (f.helix.style === 'helical') warnings.push('Schrägverzahnung drückt die Räder seitlich (axial). Räder auf der Welle gegen Verrutschen sichern, z. B. mit Stellring oder Bund.');
+    if (f.helix.style === 'herringbone' && f.mode === 'planet')
+      warnings.push('Pfeilverzahnung im Planetengetriebe: Die Planeten lassen sich nicht axial ins Hohlrad schieben. Entweder alles zusammen in einem Druck („print-in-place“) oder das Hohlrad waagerecht in zwei Hälften teilen.');
+    if (f.helix.style === 'herringbone' && f.mode === 'rack')
+      warnings.push('Pfeilverzahnung an der Zahnstange: Das Ritzel muss von oben eingesetzt werden, seitlich einschieben geht nicht.');
+  }
   renderInfo(scene.info);
   warningsEl.innerHTML = warnings.map((w) => `<li>${escape(w)}</li>`).join('');
   renderStlButtons(scene);
 
   if (!state || state.scene.layoutKey !== scene.layoutKey) needsCameraReset = true;
-  state = { scene, thickness: f.thickness, kerf: f.kerf, sheetWidth: f.sheetWidth, plates: f.plates };
+  state = { scene, thickness: f.thickness, kerf: f.kerf, sheetWidth: f.sheetWidth, plates: f.plates, helix: f.helix };
   draw2d();
   if (preview3d) {
-    preview3d.setGears(scene.items.map((it) => ({ gear: it.shape, x: it.x, y: it.y, layer: it.layer, hidden: it.hidden, color: it.color })), f.thickness, needsCameraReset, scene.bounds);
+    preview3d.setGears(
+      scene.items.map((it) => ({ gear: it.shape, x: it.x, y: it.y, layer: it.layer, hidden: it.hidden, color: it.color, helix: itemHelix(it, f.helix) })),
+      f.thickness, needsCameraReset, scene.bounds,
+    );
     needsCameraReset = false;
     applyPoses();
   }
@@ -375,7 +408,7 @@ function renderStlButtons(scene: Scene) {
 document.querySelector('.exports')!.addEventListener('click', (e) => {
   const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-export]');
   if (!btn || btn.disabled || !state) return;
-  const { scene, thickness, kerf, sheetWidth } = state;
+  const { scene, thickness, kerf, sheetWidth, helix } = state;
   const cut = { kerf, sheetWidth, plate: scene.cut.plate };
   switch (btn.dataset.export) {
     case 'svg':
@@ -385,10 +418,38 @@ document.querySelector('.exports')!.addEventListener('click', (e) => {
     case 'stl': {
       const part = scene.stl[Number(btn.dataset.part)];
       const items = part.items.map((i) => scene.items[i]);
-      return download(stackedGearsToStl(items.map((it) => it.shape), items.map((it) => it.layer), thickness), part.file, 'model/stl');
+      const file = helix.style === 'straight' ? part.file : part.file.replace(/\.stl$/, helix.style === 'herringbone' ? '_pfeil.stl' : `_schraeg${Math.round(helix.angleDeg)}.stl`);
+      return download(stackedGearsToStl(items.map((it) => it.shape), items.map((it) => it.layer), thickness, items.map((it) => itemHelix(it, helix))), file, 'model/stl');
     }
   }
 });
+
+// ---------- Profilverschiebung vorschlagen ----------
+document.querySelector('#suggestShift')!.addEventListener('click', () => {
+  const f = readForm();
+  const alpha = f.params.common.pressureAngleDeg;
+  const set = (name: string, x: number) => {
+    const el = form.elements.namedItem(name) as HTMLInputElement | null;
+    if (el) el.value = String(+x.toFixed(2));
+  };
+  const z1 = f.params.input.teeth;
+  if (f.mode === 'planet') {
+    // Sonne +x, Planeten −x: nur so viel, dass die Planeten selbst keinen Unterschnitt bekommen
+    const room = Math.max(0, Math.floor(-minShift(f.planet.planet.teeth, alpha) * 20 + 1e-9) / 20);
+    set('shift1', Math.min(suggestShift(z1, alpha), room));
+  } else {
+    set('shift1', Math.min(MAX_SHIFT, suggestShift(z1, alpha)));
+    if (f.mode === 'gears') {
+      set('shift2', suggestShift(num('teeth2'), alpha));
+      for (let k = 2; k <= Number(stageCountEl.value); k++) {
+        set(`s${k}_pinionShift`, suggestShift(num(`s${k}_pinion`), alpha));
+        set(`s${k}_gearShift`, suggestShift(num(`s${k}_gear`), alpha));
+      }
+    }
+  }
+  update();
+});
+const num = (name: string) => Number((form.elements.namedItem(name) as HTMLInputElement | null)?.value);
 
 renderStages(1);
 restoreForm();

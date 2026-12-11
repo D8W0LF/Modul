@@ -2,7 +2,7 @@
  * Zahnstange (gerade Verzahnung) und Eingriff mit einem Ritzel.
  * Koordinaten der Zahnstange: Teillinie auf y = 0, Zähne zeigen nach +y, ein Zahn steht bei x = 0.
  */
-import { toothDepth, type GearShape, type Point } from './gear';
+import { gearWarnings, toothDepth, type GearShape, type Point } from './gear';
 import type { Profile } from './profile';
 
 export interface RackParams {
@@ -89,7 +89,7 @@ export function rackDepth(r: Rack, x: number, y: number): number {
 }
 
 export interface RackPairInfo {
-  /** Abstand der Ritzelachse von der Teillinie (= Teilkreisradius) */
+  /** Abstand der Ritzelachse von der Teillinie (Teilkreisradius + x·m) */
   centerHeight: number;
   /** Abstand der Ritzelachse von der Unterkante der Zahnstange */
   axisAboveBottom: number;
@@ -115,8 +115,11 @@ export function rackPairInfo(pinion: GearShape, rack: Rack): RackPairInfo {
   const m = pinion.params.module;
   const alpha = (pinion.params.pressureAngleDeg * Math.PI) / 180;
   const r1 = pinion.dims.pitchRadius;
+  // Profilverschiebung hebt die Ritzelachse um x·m an; der Teilkreis rollt dann auf der Linie y = x·m ab
+  const xm = (pinion.params.shift ?? 0) * m;
+  const h = r1 + xm;
   const l1 = Math.sqrt(pinion.dims.tipRadius ** 2 - pinion.dims.baseRadius ** 2);
-  const approach = Math.min(rack.tipY / Math.sin(alpha), r1 * Math.sin(alpha));
+  const approach = Math.min((rack.tipY - xm) / Math.sin(alpha), r1 * Math.sin(alpha));
   const contactRatio = (l1 - r1 * Math.sin(alpha) + approach) / (Math.PI * m * Math.cos(alpha));
 
   // Abrollen über eine Teilung prüfen (Ritzel über dem mittleren Zahn)
@@ -127,29 +130,27 @@ export function rackPairInfo(pinion: GearShape, rack: Rack): RackPairInfo {
     const s = ((i / steps) - 0.5) * rack.pitch;
     const th = rackPinionAngle(pinion, s);
     const c = Math.cos(th), sn = Math.sin(th);
-    for (const [x, y] of pinion.outline) worst = Math.max(worst, rackDepth(rack, s + x * c - y * sn, r1 + x * sn + y * c));
-    for (const [x, y] of near) worst = Math.max(worst, toothDepth(pinion.form, x - s, y - r1, th));
+    for (const [x, y] of pinion.outline) worst = Math.max(worst, rackDepth(rack, s + x * c - y * sn, h + x * sn + y * c));
+    for (const [x, y] of near) worst = Math.max(worst, toothDepth(pinion.form, x - s, y - h, th));
   }
 
   const warnings: string[] = [];
-  const zMin = Math.round(2 / Math.sin(alpha) ** 2);
   if (worst > 0.05 * m) {
     warnings.push(
-      `Die Zahnköpfe der Zahnstange stoßen am Zahnfuß des Ritzels an (bis ${fmt(worst)} mm), das würde klemmen. Abhilfe: mindestens ${zMin} Zähne am Ritzel, mehr Flankenspiel oder einen größeren Eingriffswinkel.`,
+      `Die Zahnköpfe der Zahnstange stoßen am Zahnfuß des Ritzels an (bis ${fmt(worst)} mm), das würde klemmen. Abhilfe: Profilverschiebung am Ritzel (Knopf „Vorschlag“), mehr Zähne am Ritzel oder mehr Flankenspiel.`,
     );
   } else if (worst > 0.02 * m) {
     warnings.push(`Zahnstange und Ritzel streifen sich leicht (bis ${fmt(worst)} mm). Etwas mehr Flankenspiel behebt das.`);
-  } else if (pinion.params.teeth < zMin) {
-    warnings.push(`Ritzel: Unter ${zMin} Zähnen kommt es bei ${pinion.params.pressureAngleDeg}° zu Unterschnitt. Das Rad läuft trotzdem, ist aber am Zahnfuß schwächer.`);
   }
-  if (contactRatio < 1.2) warnings.push(`Profilüberdeckung ${contactRatio.toFixed(2)} ist niedrig (empfohlen ≥ 1,2).`);
+  warnings.push(...gearWarnings(pinion, 'Ritzel'));
+  if (contactRatio < 1.2) warnings.push(`Profilüberdeckung ${contactRatio.toFixed(2).replace('.', ',')} ist niedrig (empfohlen ≥ 1,2).`);
   const reach = pinion.dims.pitchRadius * Math.sin(alpha) + m; // ab hier fehlen dem Ritzel Zähne zum Eingreifen
   const travelMin = rack.xMin + reach;
   const travelMax = rack.xMax - reach;
   if (travelMax <= travelMin) warnings.push('Die Zahnstange ist zu kurz, das Ritzel kann darauf nicht abrollen. Mehr Zähne an der Zahnstange wählen.');
   return {
-    centerHeight: r1,
-    axisAboveBottom: r1 - rack.bottomY,
+    centerHeight: h,
+    axisAboveBottom: h - rack.bottomY,
     travelPerRev: Math.PI * m * pinion.params.teeth,
     contactRatio,
     interference: worst,
