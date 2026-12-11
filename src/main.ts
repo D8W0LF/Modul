@@ -39,6 +39,14 @@ interface State {
 let state: State | null = null;
 let view: '2d' | '3d' = '2d';
 let preview3d: Preview3D | null = null;
+const showPlatesEl = document.querySelector<HTMLInputElement>('#showPlates')!;
+const platesToggle = document.querySelector<HTMLLabelElement>('#platesToggle')!;
+let hasPlates = false;
+/** Schalter „Platten zeigen“ nur in der 3D-Ansicht und nur, wenn es Platten gibt */
+function updatePlatesToggle() {
+  platesToggle.hidden = !(hasPlates && view === '3d');
+}
+showPlatesEl.addEventListener('change', () => preview3d?.setPlatesVisible(showPlatesEl.checked));
 let needsCameraReset = true;
 let angle = 0;
 
@@ -228,15 +236,18 @@ function update() {
   renderInfo(scene.info);
   warningsEl.innerHTML = warnings.map((w) => `<li>${escape(w)}</li>`).join('');
   renderStlButtons(scene);
+  hasPlates = scene.items.some((it) => it.plate);
+  updatePlatesToggle();
 
   if (!state || state.scene.layoutKey !== scene.layoutKey) needsCameraReset = true;
   state = { scene, thickness: f.thickness, kerf: f.kerf, sheetWidth: f.sheetWidth, plates: f.plates, helix: f.helix };
   draw2d();
   if (preview3d) {
     preview3d.setGears(
-      scene.items.map((it) => ({ gear: it.shape, x: it.x, y: it.y, layer: it.layer, hidden: it.hidden, color: it.color, helix: itemHelix(it, f.helix) })),
-      f.thickness, needsCameraReset, scene.bounds,
+      scene.items.map((it) => ({ gear: it.shape, x: it.x, y: it.y, layer: it.layer, hidden: it.hidden, plate: it.plate, color: it.color, helix: itemHelix(it, f.helix) })),
+      f.thickness, needsCameraReset, scene.bounds, scene.shafts3d,
     );
+    preview3d.setPlatesVisible(showPlatesEl.checked);
     needsCameraReset = false;
     applyPoses();
   }
@@ -368,6 +379,7 @@ document.querySelectorAll<HTMLButtonElement>('[data-view]').forEach((btn) =>
     document.querySelectorAll('[data-view]').forEach((b) => b.classList.toggle('active', b === btn));
     view2d.hidden = view !== '2d';
     view3d.hidden = view !== '3d';
+    updatePlatesToggle();
     if (view === '3d' && !preview3d) {
       const { Preview3D } = await import('./preview3d');
       preview3d = new Preview3D(view3d);
