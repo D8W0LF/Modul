@@ -1,7 +1,7 @@
 import type { GearShape, Point } from '../gear';
 import { offsetPolygon } from '../offset';
 import type { Plate } from '../train';
-import { bounds, type Circle, type Profile, type Shape } from '../profile';
+import { bounds, toProfile, type Circle, type Profile, type Shape } from '../profile';
 
 export type { Circle };
 
@@ -92,7 +92,7 @@ export function layoutForCutting(gears: Shape[], opts: CutOptions = {}): CutShee
   const kerf = opts.kerf ?? 0;
   const gap = opts.gap ?? 5;
   const sheetWidth = opts.sheetWidth ?? Infinity;
-  const parts = gears.map((g) => ('kind' in g ? profilePart(g, kerf) : gearPart(g, kerf)));
+  const parts = gears.map((g) => ('kind' in g ? profilePart(g, kerf) : g.features ? profilePart(toProfile(g), kerf) : gearPart(g, kerf)));
   if (opts.plate) for (let i = 0; i < (opts.plateCount ?? 2); i++) parts.push(platePart(opts.plate, kerf));
   // stabil sortieren: größte zuerst
   const order = parts.map((p, i) => [p, i] as const).sort((a, b) => b[0].h - a[0].h || a[1] - b[1]).map(([p]) => p);

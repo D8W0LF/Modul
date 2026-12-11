@@ -100,7 +100,7 @@ export function suggestSunTeeth(p: PlanetParams): number[] {
   return out.sort((a, b) => a - b);
 }
 
-function carrierPlate(radius: number, planetR: number, angles: number[], planetBore: number, centerHole: number): Profile {
+export function carrierPlate(radius: number, planetR: number, angles: number[], planetBore: number, centerHole: number): Profile {
   const holes = angles.filter(() => planetBore > 0).map((a) => ({ cx: planetR * Math.cos(a), cy: planetR * Math.sin(a), r: planetBore / 2 }));
   if (centerHole > 0) holes.push({ cx: 0, cy: 0, r: centerHole / 2 });
   return { kind: 'profile', outline: circlePoints(radius), outerCircle: radius, inner: [], holes };

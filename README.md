@@ -25,6 +25,11 @@ Läuft komplett im Browser, ohne Server.
   ob alle Zähne sauber kämmen. Wählbar ist, welches Teil festgehalten wird (Hohlrad, Träger oder Sonne);
   Übersetzung und Drehrichtung werden angezeigt und animiert. Zwei runde Trägerplatten mit Löchern für
   die Planetenachsen werden für den Lasercut mitgeschnitten, STL gibt es für jedes Teil.
+- **Welle und Nabe:** Bohrung rund, mit D-Abflachung (z. B. Schrittmotor 5 mm) oder mit Passfedernut nach
+  DIN 6885 (Maße aus der Norm). Optional eine Nabe mit Loch für eine Madenschraube (nur 3D-Druck).
+  Gilt für das Antriebsrad oder alle Räder. Bei Schrägverzahnung bleiben Nut und Abflachung gerade.
+- **Aussparungen:** 3–8 Speichen mit wählbarer Stegbreite sparen Material; zu kleine Räder bleiben voll.
+  Wirken in SVG/DXF (mit Kerf-Ausgleich), STL und Vorschau.
 - Hinweise bei Unterschnitt und zu geringer Überdeckung
 - Live-Vorschau in 2D (mit Animation) und 3D (drehen/zoomen mit der Maus)
 - Export:

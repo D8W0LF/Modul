@@ -3,6 +3,8 @@
  * Alle Längen in mm, Winkel intern in Radiant.
  */
 
+import type { GearFeatures } from './hub';
+
 export type Point = [number, number];
 
 export interface GearParams {
@@ -44,6 +46,8 @@ export interface GearShape {
   boreRadius: number;
   /** Zahnform (für Eingriffsprüfungen) */
   form: ToothForm;
+  /** Bohrungsform, Nabe und Aussparungen (siehe hub.ts) */
+  features?: GearFeatures;
 }
 
 export const involute = (a: number): number => Math.tan(a) - a;

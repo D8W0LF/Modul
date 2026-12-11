@@ -9,7 +9,8 @@ import { buildRing, ringAngle, ringPairInfo, type RingGear } from './ring';
 import { plateProfile, shaftRotations, trainPlate, type GearTrain, type CommonParams } from './train';
 import { toProfile, bounds, type Bounds, type Profile, type Shape } from './profile';
 import type { Plate } from './train';
-import { buildPlanet, planetPose, PART_NAMES, type PlanetGearbox, type PlanetParams } from './planet';
+import { applyFeatures, boreInfo, NO_FEATURES, type FeatureSettings, type GearFeatureSpec } from './hub';
+import { buildPlanet, carrierPlate, planetPose, PART_NAMES, type PlanetGearbox, type PlanetParams } from './planet';
 
 export interface SceneItem {
   shape: Shape;
@@ -81,6 +82,8 @@ export interface Scene {
   name: string;
   /** Welle(n) beschriften */
   shaftLabels: { x: number; y: number; text: string }[];
+  /** Fehler aus Bohrungsform/Nabe/Speichen (Export gesperrt) */
+  errors: string[];
   /** Wellen für die 3D-Vorschau (Radius in mm); gehen durch alle Ebenen, mit den Platten ein-/ausgeblendet */
   shafts3d?: { x: number; y: number; r: number }[];
 }
@@ -118,8 +121,77 @@ const shifted = (...g: GearShape[]) => g.some((x) => (x.params.shift ?? 0) !== 0
 const PLATE_COLOR = '#9ca3af';
 const CARRIER_COLOR = PLATE_COLOR;
 
+
+// ---------- Bohrung, Nabe, Speichen ----------
+interface FeatureTarget {
+  gear: GearShape;
+  label: string;
+  /** Bohrungsform und Nabe anwenden (Antriebsrad bzw. alle Räder) */
+  shaft: boolean;
+  /** Nabe darauf setzen (oberstes Rad der Welle) */
+  hub: boolean;
+}
+
+/** Wendet die Einstellungen auf mehrere Räder an; gleiche Räder werden nur einmal gemeldet. */
+function withFeatures(fs: FeatureSettings, targets: FeatureTarget[]) {
+  const errors: string[] = [];
+  const warnings: string[] = [];
+  const tight: string[] = [];
+  const gears = targets.map((t) => {
+    const spec: GearFeatureSpec = {
+      boreKind: t.shaft ? fs.boreKind : 'round',
+      flatDepth: fs.flatDepth,
+      hub: t.shaft && t.hub && fs.hub.diameter > 0 ? fs.hub : undefined,
+      spokes: fs.spokes.count > 0 ? fs.spokes : undefined,
+    };
+    const r = applyFeatures(t.gear, spec, t.label);
+    errors.push(...r.errors);
+    warnings.push(...r.warnings);
+    if (r.noRoomForSpokes) tight.push(t.label);
+    return r.gear;
+  });
+  // Kleine Ritzel bleiben stillschweigend voll; Hinweis nur, wenn kein Rad Platz hat
+  if (tight.length && tight.length === targets.length)
+    warnings.push(
+      targets.length === 1
+        ? `Aussparungen: ${tight[0]} ist zu klein für Speichen und bleibt voll.`
+        : 'Aussparungen: Die Räder sind zu klein für Speichen und bleiben voll. Kleinere Stegbreite oder weniger Speichen versuchen.',
+    );
+  return { gears, errors: [...new Set(errors)], warnings: [...new Set(warnings)] };
+}
+
+/** Kenntabellen-Zeilen zu Bohrungsform und Nabe */
+function featureRows(fs: FeatureSettings, bores: number[]): string[][] {
+  const rows: string[][] = [];
+  for (const d of [...new Set(bores)].filter((d) => d > 0)) rows.push(...boreInfo(fs.boreKind, d, fs.flatDepth));
+  if (fs.hub.diameter > 0) rows.push(['Nabe (nur 3D)', `Ø ${dec(fs.hub.diameter, 1)} × ${dec(fs.hub.height, 1)} mm` + (fs.hub.screw > 0 ? `, Loch Ø ${dec(fs.hub.screw, 1)}` : '')]);
+  return rows;
+}
+
+/** Ragt eine Nabe in ein Rad einer höheren Ebene auf einer anderen Welle? */
+function hubCollisions(items: SceneItem[], thickness: number): string[] {
+  const out: string[] = [];
+  for (const it of items) {
+    const hub = 'kind' in it.shape ? undefined : it.shape.features?.hub;
+    if (!hub) continue;
+    const top = it.layer + 1 + Math.ceil(hub.height / thickness - 1e-9);
+    for (const o of items) {
+      if (o === it || o.plate || o.layer <= it.layer || o.layer >= top) continue;
+      if (Math.hypot(o.x - it.x, o.y - it.y) < 1e-6) continue;
+      const r = 'kind' in o.shape ? Math.max(...o.shape.outline.map(([x, y]) => Math.hypot(x, y))) : o.shape.dims.tipRadius;
+      if (Math.hypot(o.x - it.x, o.y - it.y) < r + hub.radius) out.push(`Die Nabe von ${it.label} stößt an ${o.label} in der Ebene darüber. Nabe kleiner/niedriger machen oder die Richtung einer Stufe ändern.`);
+    }
+  }
+  return out;
+}
+
 // ---------- Stirnräder / mehrstufig ----------
-export function trainScene(t: GearTrain, withPlate: boolean): Scene {
+export function trainScene(t: GearTrain, withPlate: boolean, fs: FeatureSettings = NO_FEATURES, thickness = 1): Scene {
+  const topLayer = t.shafts.map((s) => Math.max(...s.gears.map((i) => t.gears[i].layer)));
+  const feat = withFeatures(fs, t.gears.map((g) => ({
+    gear: g.gear, label: g.label, shaft: fs.scope === 'all' || g.shaft === 0, hub: g.layer === topLayer[g.shaft],
+  })));
+  t = { ...t, gears: t.gears.map((g, i) => ({ ...g, gear: feat.gears[i] })) };
   // treibendes Rad jeder Stufe rechtssteigend, getriebenes linkssteigend
   const driven = new Set(t.stages.map((s) => s.driven));
   const items = t.gears.map((g, i) => gearItem(g.gear, t.shafts[g.shaft].x, t.shafts[g.shaft].y, g.layer, g.label, driven.has(i) ? -1 : 1));
@@ -158,6 +230,7 @@ export function trainScene(t: GearTrain, withPlate: boolean): Scene {
     rows.push(['Abstand An-/Abtriebswelle', mm(Math.hypot(last.x, last.y))]);
     rows.push(['Kleinste Profilüberdeckung', dec(Math.min(...t.stages.map((s) => s.info.contactRatio)))]);
   }
+  rows.push(...featureRows(fs, fs.scope === 'all' ? t.shafts.map((s) => s.bore) : [t.shafts[0].bore]));
   const multi = t.stages.length > 1;
   const pre = `zahnrad_${prefix(t.params.common.module)}`;
   // Halteplatten unter und über den Rädern (nur 3D und STL; in 2D würden sie alles verdecken)
@@ -178,7 +251,12 @@ export function trainScene(t: GearTrain, withPlate: boolean): Scene {
     bounds,
     layoutKey: (plate ? 'train+plate:' : 'train:') + t.gears.map((x) => x.shaft).join() + t.stages.map((s) => s.angle).join(),
     info: rows,
-    warnings: t.warnings,
+    warnings: [
+      ...t.warnings, ...feat.warnings, ...hubCollisions(items, thickness),
+      ...(plate && items.some((it) => !('kind' in it.shape) && it.shape.features?.hub)
+        ? ['Die Naben stehen über die Räder hinaus: Die obere Halteplatte um die Nabenhöhe höher setzen (längere Abstandshülsen).'] : []),
+    ],
+    errors: feat.errors,
     stl: t.shafts.map((s, j) => {
       const z = s.gears.map((i) => t.gears[i].gear.params.teeth);
       return {
@@ -202,8 +280,9 @@ export interface RackSceneParams {
   rack: { teeth: number; back: number };
 }
 
-export function rackScene(p: RackSceneParams): Scene & { rack: Rack; pinion: GearShape } {
-  const pinion = buildGear({ ...p.common, ...p.pinion });
+export function rackScene(p: RackSceneParams, fs: FeatureSettings = NO_FEATURES): Scene & { rack: Rack; pinion: GearShape } {
+  const feat = withFeatures(fs, [{ gear: buildGear({ ...p.common, ...p.pinion }), label: 'Ritzel', shaft: true, hub: true }]);
+  const pinion = feat.gears[0];
   const rack = buildRack({ ...p.common, ...p.rack });
   const info = rackPairInfo(pinion, rack);
   const r1 = pinion.dims.pitchRadius;
@@ -248,8 +327,10 @@ export function rackScene(p: RackSceneParams): Scene & { rack: Rack; pinion: Gea
       ['Weg je Ritzelumdrehung', mm(info.travelPerRev)],
       ['Nutzbarer Verfahrweg', mm(Math.max(0, info.travelMax - info.travelMin))],
       ['Profilüberdeckung', dec(info.contactRatio)],
+      ...featureRows(fs, [p.pinion.bore]),
     ],
-    warnings: info.warnings,
+    warnings: [...info.warnings, ...feat.warnings],
+    errors: feat.errors,
     stl: [
       { label: 'STL Ritzel', title: 'Für 3D-Druck', file: `${pre}_ritzel_z${p.pinion.teeth}.stl`, items: [1] },
       { label: 'STL Zahnstange', title: 'Für 3D-Druck', file: `${pre}_z${p.rack.teeth}.stl`, items: [0] },
@@ -267,8 +348,9 @@ export interface RingSceneParams {
   ring: { teeth: number; rim: number };
 }
 
-export function ringScene(p: RingSceneParams): Scene & { ring: RingGear; pinion: GearShape } {
-  const pinion = buildGear({ ...p.common, ...p.pinion });
+export function ringScene(p: RingSceneParams, fs: FeatureSettings = NO_FEATURES): Scene & { ring: RingGear; pinion: GearShape } {
+  const feat = withFeatures(fs, [{ gear: buildGear({ ...p.common, ...p.pinion }), label: 'Ritzel', shaft: true, hub: true }]);
+  const pinion = feat.gears[0];
   // Hohlrad mit derselben Profilverschiebung wie das Ritzel: Achsabstand bleibt gleich
   const ring = buildRing({ ...p.common, ...p.ring, shift: p.pinion.shift ?? 0 });
   const info = ringPairInfo(pinion, ring);
@@ -299,8 +381,10 @@ export function ringScene(p: RingSceneParams): Scene & { ring: RingGear; pinion:
       ['Übersetzung', `1 : ${dec(info.ratio, 3)}`],
       ['Hohlrad dreht', 'wie das Ritzel'],
       ['Profilüberdeckung', dec(info.contactRatio)],
+      ...featureRows(fs, [p.pinion.bore]),
     ],
-    warnings: info.warnings,
+    warnings: [...info.warnings, ...feat.warnings],
+    errors: feat.errors,
     stl: [
       { label: 'STL Ritzel', title: 'Für 3D-Druck', file: `${pre}_ritzel_z${p.pinion.teeth}.stl`, items: [1] },
       { label: 'STL Hohlrad', title: 'Für 3D-Druck', file: `${pre}_z${p.ring.teeth}.stl`, items: [0] },
@@ -312,8 +396,23 @@ export function ringScene(p: RingSceneParams): Scene & { ring: RingGear; pinion:
 }
 
 // ---------- Planetengetriebe ----------
-export function planetScene(p: PlanetParams, withCarrier: boolean): Scene & { gearbox: PlanetGearbox } {
-  const g = buildPlanet(p);
+export function planetScene(p: PlanetParams, withCarrier: boolean, fs: FeatureSettings = NO_FEATURES): Scene & { gearbox: PlanetGearbox } {
+  const g0 = buildPlanet(p);
+  // Sonne: Bohrungsform und Nabe; Planeten drehen frei auf Achsen und bekommen nur Speichen
+  const feat = withFeatures(fs, [
+    { gear: g0.sun, label: 'Sonnenrad', shaft: true, hub: true },
+    { gear: g0.planet, label: 'Planeten', shaft: false, hub: false },
+  ]);
+  const g = { ...g0, sun: feat.gears[0], planet: feat.gears[1] };
+  const featWarnings = [...feat.warnings];
+  const sunHub = g.sun.features?.hub;
+  if (sunHub) {
+    // Durchgang im Träger auf der Antriebsseite für die Nabe vergrößern
+    const pass = 2 * sunHub.radius + 1;
+    g.carrierIn = carrierPlate(g.carrierRadius, g.centerDistance, g.planetAngles, p.planet.bore, pass);
+    if (pass / 2 + 1 > g.centerDistance - p.planet.bore / 2)
+      featWarnings.push('Die Nabe des Sonnenrads reicht im Träger bis an die Planetenachsen. Kleinere Nabe wählen.');
+  }
   const n = p.planet.count;
   const a = g.centerDistance;
   const items: SceneItem[] = [
@@ -360,8 +459,10 @@ export function planetScene(p: PlanetParams, withCarrier: boolean): Scene & { ge
       ['Träger Ø', mm(2 * g.carrierRadius)],
       ['Planeten', `${n}, ${g.evenlySpaced ? 'gleichmäßig verteilt' : 'leicht versetzt'}`],
       ['Profilüberdeckung', `${dec(g.sunPlanet.contactRatio)} / ${dec(g.planetRing.contactRatio)}`],
+      ...featureRows(fs, [p.sun.bore]),
     ],
-    warnings: g.warnings,
+    warnings: [...g.warnings, ...featWarnings],
+    errors: feat.errors,
     stl: [
       { label: 'STL Sonnenrad', title: 'Für 3D-Druck', file: `${pre}_sonne_z${zs}.stl`, items: [1] },
       { label: `STL Planet (${n}× drucken)`, title: `Für 3D-Druck, ${n}-mal drucken`, file: `${pre}_planet_z${zp}.stl`, items: [2] },

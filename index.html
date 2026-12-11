@@ -93,6 +93,50 @@
           </label>
         </fieldset>
         <fieldset>
+          <legend>Welle und Nabe</legend>
+          <p class="hint">Damit das Rad fest auf einer Motor- oder Getriebewelle sitzt. Der Bohrungs-Ø steht beim jeweiligen Rad.</p>
+          <label title="Rund: Rad dreht frei oder wird geklebt/geklemmt. D-Abflachung: für Motorwellen mit abgeflachter Seite (z. B. Schrittmotor 5 mm). Passfedernut: Nut für eine Passfeder nach DIN 6885 (ab 6 mm Welle).">Bohrungsform
+            <select name="boreKind">
+              <option value="round" selected>Rund</option>
+              <option value="d">D-Abflachung</option>
+              <option value="key">Passfedernut (DIN 6885)</option>
+            </select>
+          </label>
+          <label data-bore="d" title="Wie tief die Welle abgeflacht ist. Schrittmotor NEMA 17 (5 mm Welle): 0,5 mm, also 4,5 mm über der Fläche gemessen.">Tiefe Abflachung [mm] <input name="flatDepth" type="number" step="0.1" min="0.1" value="0.5" /></label>
+          <p class="hint" data-bore="key">Nutbreite und -tiefe werden passend zum Bohrungs-Ø aus der Norm genommen und rechts in der Tabelle angezeigt.</p>
+          <label class="check" title="Ein Zylinder auf dem Rad, der es länger auf der Welle führt. Nur für den 3D-Druck."><input name="hubOn" type="checkbox" /> Nabe (nur 3D-Druck)</label>
+          <label data-hub>Nabe Ø [mm] <input name="hubDiameter" type="number" step="0.5" min="1" value="12" /></label>
+          <label data-hub>Nabenhöhe [mm] <input name="hubHeight" type="number" step="0.5" min="0.5" value="6" /></label>
+          <label data-hub title="Loch quer durch die Nabe für eine Madenschraube (Gewindestift), die das Rad auf der Welle festklemmt. Kernloch-Maß: Gewinde selbst schneiden oder Schraube eindrehen.">Madenschraube
+            <select name="hubScrew">
+              <option value="0">keine</option>
+              <option value="1.6">M2 (Loch 1,6 mm)</option>
+              <option value="2.5" selected>M3 (Loch 2,5 mm)</option>
+              <option value="3.3">M4 (Loch 3,3 mm)</option>
+            </select>
+          </label>
+          <label data-modes="gears" title="Antriebsrad: nur Rad 1 auf der Motorwelle. Alle Räder: jede Welle bekommt dieselbe Bohrungsform, die Nabe sitzt jeweils auf dem obersten Rad.">Gilt für
+            <select name="featureScope">
+              <option value="input" selected>nur Rad 1 (Antrieb)</option>
+              <option value="all">alle Räder</option>
+            </select>
+          </label>
+        </fieldset>
+        <fieldset>
+          <legend>Aussparungen</legend>
+          <label title="Große Räder bekommen Löcher zwischen Speichen. Spart Material und Druckzeit. Zu kleine Räder bleiben automatisch voll.">Speichen
+            <select name="spokes">
+              <option value="0" selected>keine (volles Rad)</option>
+              <option value="3">3</option>
+              <option value="4">4</option>
+              <option value="5">5</option>
+              <option value="6">6</option>
+              <option value="8">8</option>
+            </select>
+          </label>
+          <label data-spokes title="Breite der Speichen und des Rings um die Bohrung">Stegbreite [mm] <input name="spokeWeb" type="number" step="0.5" min="0.5" value="3" /></label>
+        </fieldset>
+        <fieldset>
           <legend>Lasercut</legend>
           <label title="Breite des Schnitts, den der Laser wegbrennt. Typisch: CO₂-Laser 0,1–0,2 mm, Diodenlaser 0,1–0,15 mm. Am besten mit einem Probeschnitt messen. 0 = kein Ausgleich.">Schnittbreite (Kerf) [mm] <input name="kerf" type="number" step="0.01" min="0" max="1" value="0" /></label>
           <label title="Die Teile werden zeilenweise auf diese Breite verteilt.">Materialbreite [mm] <input name="sheetWidth" type="number" step="10" min="20" value="300" /></label>

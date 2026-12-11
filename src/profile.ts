@@ -26,7 +26,14 @@ export type Shape = GearShape | Profile;
 
 export function toProfile(s: Shape): Profile {
   if ('kind' in s) return s;
-  return { kind: 'profile', outline: s.outline, inner: [], holes: s.boreRadius > 0 ? [{ cx: 0, cy: 0, r: s.boreRadius }] : [] };
+  const f = s.features;
+  const roundBore = s.boreRadius > 0 && !f?.bore;
+  return {
+    kind: 'profile',
+    outline: s.outline,
+    inner: [...(f?.bore ? [f.bore] : []), ...(f?.cutouts ?? [])],
+    holes: roundBore ? [{ cx: 0, cy: 0, r: s.boreRadius }] : [],
+  };
 }
 
 export interface Bounds {
