@@ -1,4 +1,4 @@
-import type { GearShape } from '../gear';
+import type { Shape } from '../profile';
 import { layoutForCutting, type CutOptions } from './layout';
 
 const f = (n: number) => +n.toFixed(4);
@@ -8,7 +8,7 @@ const f = (n: number) => +n.toFixed(4);
  * Die SVG-y-Achse zeigt nach unten; das spiegelt die Teile nur, was für Stirnräder
  * und Halteplatten (vorne/hinten sind ohnehin spiegelbildlich) egal ist.
  */
-export function gearsToSvg(gears: GearShape[], opts: CutOptions & { margin?: number } = {}): string {
+export function gearsToSvg(gears: Shape[], opts: CutOptions & { margin?: number } = {}): string {
   const margin = opts.margin ?? 2;
   const sheet = layoutForCutting(gears, opts);
   const W = sheet.width + 2 * margin;

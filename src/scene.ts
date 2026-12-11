@@ -1,0 +1,254 @@
+/**
+ * Was die Oberfläche anzeigt und exportiert, unabhängig von der Art des Getriebes:
+ * Teile mit Lage, Bewegung, Kennwerten, Warnungen, STL-Teilen und Zuschnittteilen.
+ */
+import { buildGear, type GearShape } from './gear';
+import { buildRack, rackPairInfo, rackPinionAngle, type Rack } from './rack';
+import { buildRing, ringAngle, ringPairInfo, type RingGear } from './ring';
+import { shaftRotations, trainPlate, type GearTrain, type CommonParams } from './train';
+import { toProfile, bounds, type Bounds, type Profile, type Shape } from './profile';
+import type { Plate } from './train';
+
+export interface SceneItem {
+  shape: Shape;
+  /** Lage des Teil-Ursprungs (Zahnradmitte) in Ruhelage */
+  x: number;
+  y: number;
+  layer: number;
+  label: string;
+  /** Kennzeichen zum Erkennen der Drehung zeichnen (nur Zahnräder) */
+  mark: boolean;
+  /** Teilkreis (gestrichelt) bzw. Teillinie der Zahnstange */
+  pitch?: { circle: number } | { line: [number, number] };
+}
+
+export interface Pose {
+  /** Drehung um den Teil-Ursprung */
+  rot: number;
+  /** Verschiebung gegenüber der Ruhelage */
+  dx: number;
+  dy: number;
+}
+
+export interface StlPart {
+  label: string;
+  title: string;
+  file: string;
+  /** Indizes in `items` (mehrere = übereinander gestapelt, ein Teil) */
+  items: number[];
+}
+
+export interface Scene {
+  items: SceneItem[];
+  pose(angle: number): Pose[];
+  /** Bereich, den alle Teile während der Bewegung überstreichen */
+  bounds: Bounds;
+  /** Schlüssel, der sich ändert, wenn sich die Anordnung grundlegend ändert (Kamera neu ausrichten) */
+  layoutKey: string;
+  info: string[][];
+  warnings: string[];
+  stl: StlPart[];
+  cut: { shapes: Shape[]; plate?: Plate };
+  name: string;
+  /** Welle(n) beschriften */
+  shaftLabels: { x: number; y: number; text: string }[];
+}
+
+const dec = (n: number, d = 2) => n.toFixed(d).replace('.', ',');
+export const mm = (n: number) => dec(n) + ' mm';
+const prefix = (m: number) => `m${m}`.replace('.', '-');
+
+function itemBounds(items: SceneItem[]): Bounds {
+  const b: Bounds = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
+  for (const it of items) {
+    let ib: Bounds;
+    if ('kind' in it.shape && !it.mark) {
+      const pb = bounds(it.shape.outline);
+      ib = { minX: it.x + pb.minX, maxX: it.x + pb.maxX, minY: it.y + pb.minY, maxY: it.y + pb.maxY };
+    } else {
+      const r = 'kind' in it.shape ? Math.max(...it.shape.outline.map(([x, y]) => Math.hypot(x, y))) : it.shape.dims.tipRadius;
+      ib = { minX: it.x - r, maxX: it.x + r, minY: it.y - r, maxY: it.y + r };
+    }
+    b.minX = Math.min(b.minX, ib.minX); b.minY = Math.min(b.minY, ib.minY);
+    b.maxX = Math.max(b.maxX, ib.maxX); b.maxY = Math.max(b.maxY, ib.maxY);
+  }
+  return b;
+}
+
+const gearItem = (g: GearShape, x: number, y: number, layer: number, label: string): SceneItem => ({
+  shape: g, x, y, layer, label, mark: true, pitch: { circle: g.dims.pitchRadius },
+});
+
+// ---------- Stirnräder / mehrstufig ----------
+export function trainScene(t: GearTrain, withPlate: boolean): Scene {
+  const items = t.gears.map((g) => gearItem(g.gear, t.shafts[g.shaft].x, t.shafts[g.shaft].y, g.layer, g.label));
+  const g = t.gears;
+  const rows: string[][] = [];
+  if (t.stages.length === 0) {
+    const d = g[0].gear.dims;
+    rows.push(['', 'Rad 1'], ['Teilkreis Ø', mm(2 * d.pitchRadius)], ['Kopfkreis Ø', mm(2 * d.tipRadius)], ['Fußkreis Ø', mm(2 * d.rootRadius)]);
+  } else if (t.stages.length === 1) {
+    const [a, b] = [g[0].gear.dims, g[1].gear.dims];
+    const st = t.stages[0].info;
+    rows.push(
+      ['', 'Rad 1', 'Rad 2'],
+      ['Teilkreis Ø', mm(2 * a.pitchRadius), mm(2 * b.pitchRadius)],
+      ['Kopfkreis Ø', mm(2 * a.tipRadius), mm(2 * b.tipRadius)],
+      ['Fußkreis Ø', mm(2 * a.rootRadius), mm(2 * b.rootRadius)],
+      ['Achsabstand', mm(st.centerDistance)],
+      ['Übersetzung', `1 : ${dec(st.ratio, 3)}`],
+      ['Profilüberdeckung', dec(st.contactRatio)],
+    );
+  } else {
+    rows.push(['Stufe', 'Zähne', 'Achsabst.', 'Übers.']);
+    t.stages.forEach((st, k) =>
+      rows.push([String(k + 1), `${g[st.driver].gear.params.teeth} → ${g[st.driven].gear.params.teeth}`, mm(st.info.centerDistance), `1 : ${dec(st.info.ratio)}`]),
+    );
+    rows.push(['Gesamtübersetzung', `1 : ${dec(t.totalRatio, 3)}`]);
+    rows.push(['Abtrieb dreht', t.outputReversed ? 'entgegen dem Antrieb' : 'wie der Antrieb']);
+    const last = t.shafts[t.shafts.length - 1];
+    rows.push(['Abstand An-/Abtriebswelle', mm(Math.hypot(last.x, last.y))]);
+    rows.push(['Kleinste Profilüberdeckung', dec(Math.min(...t.stages.map((s) => s.info.contactRatio)))]);
+  }
+  const multi = t.stages.length > 1;
+  const pre = `zahnrad_${prefix(t.params.common.module)}`;
+  return {
+    items,
+    pose: (angle) => {
+      const r = shaftRotations(t, angle);
+      return t.gears.map((gg) => ({ rot: r[gg.shaft], dx: 0, dy: 0 }));
+    },
+    bounds: itemBounds(items),
+    layoutKey: 'train:' + t.gears.map((x) => x.shaft).join() + t.stages.map((s) => s.angle).join(),
+    info: rows,
+    warnings: t.warnings,
+    stl: t.shafts.map((s, j) => {
+      const z = s.gears.map((i) => t.gears[i].gear.params.teeth);
+      return {
+        label: multi ? `STL Welle ${j + 1} (z${z.join('+')})` : `STL Rad ${j + 1}`,
+        title: s.gears.length > 1 ? 'Doppelrad für den 3D-Druck: beide Räder als ein Teil' : 'Für 3D-Druck',
+        file: `${pre}_${z.map((n) => `z${n}`).join('-')}.stl`,
+        items: s.gears,
+      };
+    }),
+    cut: { shapes: t.gears.map((x) => x.gear), plate: withPlate && t.stages.length > 0 ? trainPlate(t) : undefined },
+    name: `${pre}_${t.gears.map((x) => `z${x.gear.params.teeth}`).join('-')}`,
+    shaftLabels: t.shafts.length < 3 ? [] : t.shafts.map((s, j) => ({ x: s.x, y: s.y, text: String(j + 1) })),
+  };
+}
+
+// ---------- Zahnstange + Ritzel ----------
+export interface RackSceneParams {
+  common: CommonParams;
+  pinion: { teeth: number; bore: number };
+  rack: { teeth: number; back: number };
+}
+
+export function rackScene(p: RackSceneParams): Scene & { rack: Rack; pinion: GearShape } {
+  const pinion = buildGear({ ...p.common, ...p.pinion });
+  const rack = buildRack({ ...p.common, ...p.rack });
+  const info = rackPairInfo(pinion, rack);
+  const r1 = pinion.dims.pitchRadius;
+  const travel = info.travelMax > info.travelMin;
+  const mid = travel ? (info.travelMin + info.travelMax) / 2 : 0;
+  const amp = travel ? (info.travelMax - info.travelMin) / 2 : 0;
+  const items: SceneItem[] = [
+    { shape: rack.profile, x: 0, y: 0, layer: 0, label: 'Zahnstange', mark: false, pitch: { line: [rack.xMin, rack.xMax] } },
+    gearItem(pinion, mid, r1, 0, 'Ritzel'),
+  ];
+  const b = itemBounds(items);
+  b.minX = Math.min(b.minX, mid - amp - pinion.dims.tipRadius);
+  b.maxX = Math.max(b.maxX, mid + amp + pinion.dims.tipRadius);
+  const pre = `zahnstange_${prefix(p.common.module)}`;
+  const length = rack.xMax - rack.xMin;
+  return {
+    rack,
+    pinion,
+    items,
+    // Das Ritzel rollt auf der feststehenden Zahnstange hin und her.
+    pose: (angle) => {
+      const s = amp > 0 ? mid + amp * Math.sin((angle * r1) / amp) : mid;
+      return [
+        { rot: 0, dx: 0, dy: 0 },
+        { rot: rackPinionAngle(pinion, s), dx: s - mid, dy: 0 },
+      ];
+    },
+    bounds: b,
+    layoutKey: 'rack',
+    info: [
+      ['', 'Ritzel'],
+      ['Teilkreis Ø', mm(2 * r1)],
+      ['Kopfkreis Ø', mm(2 * pinion.dims.tipRadius)],
+      ['Fußkreis Ø', mm(2 * pinion.dims.rootRadius)],
+      ['', 'Zahnstange'],
+      ['Länge', mm(length)],
+      ['Höhe gesamt', mm(rack.tipY - rack.bottomY)],
+      ['Zahnabstand (Teilung)', mm(rack.pitch)],
+      ['', 'Zusammen'],
+      ['Ritzelachse über Unterkante', mm(info.axisAboveBottom)],
+      ['Weg je Ritzelumdrehung', mm(info.travelPerRev)],
+      ['Nutzbarer Verfahrweg', mm(Math.max(0, info.travelMax - info.travelMin))],
+      ['Profilüberdeckung', dec(info.contactRatio)],
+    ],
+    warnings: info.warnings,
+    stl: [
+      { label: 'STL Ritzel', title: 'Für 3D-Druck', file: `${pre}_ritzel_z${p.pinion.teeth}.stl`, items: [1] },
+      { label: 'STL Zahnstange', title: 'Für 3D-Druck', file: `${pre}_z${p.rack.teeth}.stl`, items: [0] },
+    ],
+    cut: { shapes: [pinion, rack.profile] },
+    name: `${pre}_ritzel-z${p.pinion.teeth}_stange-z${p.rack.teeth}`,
+    shaftLabels: [],
+  };
+}
+
+// ---------- Hohlrad + Ritzel ----------
+export interface RingSceneParams {
+  common: CommonParams;
+  pinion: { teeth: number; bore: number };
+  ring: { teeth: number; rim: number };
+}
+
+export function ringScene(p: RingSceneParams): Scene & { ring: RingGear; pinion: GearShape } {
+  const pinion = buildGear({ ...p.common, ...p.pinion });
+  const ring = buildRing({ ...p.common, ...p.ring });
+  const info = ringPairInfo(pinion, ring);
+  const a = info.centerDistance;
+  const items: SceneItem[] = [
+    { shape: ring.profile, x: 0, y: 0, layer: 0, label: 'Hohlrad', mark: true, pitch: { circle: ring.pitchRadius } },
+    gearItem(pinion, a, 0, 0, 'Ritzel'),
+  ];
+  const pre = `hohlrad_${prefix(p.common.module)}`;
+  return {
+    ring,
+    pinion,
+    items,
+    pose: (angle) => [
+      { rot: ringAngle(pinion, ring, angle), dx: 0, dy: 0 },
+      { rot: angle, dx: 0, dy: 0 },
+    ],
+    bounds: itemBounds(items),
+    layoutKey: 'ring',
+    info: [
+      ['', 'Ritzel', 'Hohlrad'],
+      ['Teilkreis Ø', mm(2 * pinion.dims.pitchRadius), mm(2 * ring.pitchRadius)],
+      ['Kopfkreis Ø', mm(2 * pinion.dims.tipRadius), mm(2 * ring.tipRadius)],
+      ['Fußkreis Ø', mm(2 * pinion.dims.rootRadius), mm(2 * ring.rootRadius)],
+      ['Außen Ø', '', mm(2 * ring.outerRadius)],
+      ['Achsabstand', mm(a)],
+      ['Übersetzung', `1 : ${dec(info.ratio, 3)}`],
+      ['Hohlrad dreht', 'wie das Ritzel'],
+      ['Profilüberdeckung', dec(info.contactRatio)],
+    ],
+    warnings: info.warnings,
+    stl: [
+      { label: 'STL Ritzel', title: 'Für 3D-Druck', file: `${pre}_ritzel_z${p.pinion.teeth}.stl`, items: [1] },
+      { label: 'STL Hohlrad', title: 'Für 3D-Druck', file: `${pre}_z${p.ring.teeth}.stl`, items: [0] },
+    ],
+    cut: { shapes: [pinion, ring.profile] },
+    name: `${pre}_ritzel-z${p.pinion.teeth}_hohlrad-z${p.ring.teeth}`,
+    shaftLabels: [],
+  };
+}
+
+export { toProfile };
+export type { Profile };

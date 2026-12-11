@@ -11,6 +11,14 @@ Läuft komplett im Browser, ohne Server.
 - Mehrstufige Getriebe (bis 6 Stufen): Ritzel und Rad auf einer Welle bilden ein Doppelrad,
   die Richtung jeder Stufe ist frei wählbar. Angezeigt werden Gesamtübersetzung, Drehrichtung
   des Abtriebs und Warnungen, wenn eine Welle durch ein Rad läuft
+- **Zahnstange + Ritzel** für Linearantriebe: Länge über die Zähnezahl, Rückenhöhe frei wählbar.
+  Angezeigt werden Weg je Ritzelumdrehung, nutzbarer Verfahrweg und die Höhe der Ritzelachse über der
+  Unterkante der Zahnstange. Die Vorschau lässt das Ritzel auf der Zahnstange hin und her rollen
+- **Hohlrad + Ritzel** (Innenverzahnung), z. B. als Grundlage für Planetengetriebe: Randstärke frei
+  wählbar, Achsabstand und Übersetzung werden berechnet
+- Eingriffsprüfung für Zahnstange und Hohlrad: Das Abrollen wird nachgerechnet; stoßen die Zähne
+  aneinander (z. B. zu kleines Ritzel oder zu ähnliche Zähnezahlen von Ritzel und Hohlrad), erscheint
+  eine Warnung mit der Überschneidung in mm
 - Hinweise bei Unterschnitt und zu geringer Überdeckung
 - Live-Vorschau in 2D (mit Animation) und 3D (drehen/zoomen mit der Maus)
 - Export:
@@ -49,6 +57,10 @@ npm run build    # statischer Build nach dist/
 | Datei | Inhalt |
 | --- | --- |
 | `src/gear.ts` | Verzahnungsgeometrie und Kenngrößen |
+| `src/rack.ts` | Zahnstange und Eingriff mit dem Ritzel |
+| `src/ring.ts` | Hohlrad (Innenverzahnung) und Eingriff mit dem Ritzel |
+| `src/profile.ts` | Allgemeine Bauteilkontur (Außenkontur, Innenkonturen, Löcher) |
+| `src/scene.ts` | Anordnung, Bewegung, Kennwerte und Exportteile je Getriebeart |
 | `src/train.ts` | Mehrstufige Getriebe, Wellenlagen, Drehwinkel, Halteplatte |
 | `src/offset.ts` | Konturversatz für den Kerf-Ausgleich |
 | `src/export/` | Zuschnitt-Layout, SVG-, DXF- und STL-Export |
