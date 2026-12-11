@@ -8,11 +8,17 @@ Läuft komplett im Browser, ohne Server.
 - Evolventen-Stirnräder (Außenverzahnung) mit Modul, Zähnezahl, Eingriffswinkel (14,5° / 20° / 25°),
   Flankenspiel, Kopfspiel, Dicke und Bohrung
 - Zahnradpaar mit korrektem Achsabstand, Übersetzung und Profilüberdeckung
+- Mehrstufige Getriebe (bis 6 Stufen): Ritzel und Rad auf einer Welle bilden ein Doppelrad,
+  die Richtung jeder Stufe ist frei wählbar. Angezeigt werden Gesamtübersetzung, Drehrichtung
+  des Abtriebs und Warnungen, wenn eine Welle durch ein Rad läuft
 - Hinweise bei Unterschnitt und zu geringer Überdeckung
 - Live-Vorschau in 2D (mit Animation) und 3D (drehen/zoomen mit der Maus)
 - Export:
-  - **SVG** und **DXF** in Millimetern für den Lasercutter (beide Räder nebeneinander)
-  - **STL** (binär) je Rad für den 3D-Druck
+  - **SVG** und **DXF** in Millimetern für den Lasercutter: alle Räder zeilenweise auf der
+    Materialbreite verteilt, optional mit zwei Halteplatten (Löcher für alle Wellen und vier M3-Löcher)
+  - **Kerf-Ausgleich:** Die Schnittbreite des Lasers wird ausgeglichen (Außenkonturen wachsen um die
+    halbe Schnittbreite, Bohrungen werden entsprechend kleiner)
+  - **STL** (binär) je Welle für den 3D-Druck; Doppelräder werden als ein Teil exportiert
 - Eingaben werden im Browser gespeichert
 
 ## Starten
@@ -29,15 +35,18 @@ npm run build    # statischer Build nach dist/
 ## Tipps zur Fertigung
 
 - **3D-Druck:** Flankenspiel 0,1–0,2 mm, Modul ab ca. 1 mm. Bohrungen fallen beim Druck oft etwas kleiner aus.
-- **Lasercut:** Die Schnittfuge (Kerf) wird noch nicht ausgeglichen. Ein kleineres Flankenspiel (0–0,05 mm)
-  gleicht den Materialabtrag an den Flanken teilweise aus.
+- **Lasercut:** Schnittbreite (Kerf) einmal mit einem Probeschnitt messen: z. B. ein 20-mm-Quadrat
+  schneiden und nachmessen; die Schnittbreite ist 20 mm minus gemessenes Maß. Typisch sind 0,1–0,2 mm.
+  Mit Kerf-Ausgleich das Flankenspiel wie gewohnt einstellen (ca. 0,05–0,1 mm).
 
 ## Aufbau
 
 | Datei | Inhalt |
 | --- | --- |
 | `src/gear.ts` | Verzahnungsgeometrie und Kenngrößen |
-| `src/export/` | SVG-, DXF- und STL-Export |
+| `src/train.ts` | Mehrstufige Getriebe, Wellenlagen, Drehwinkel, Halteplatte |
+| `src/offset.ts` | Konturversatz für den Kerf-Ausgleich |
+| `src/export/` | Zuschnitt-Layout, SVG-, DXF- und STL-Export |
 | `src/preview3d.ts` | 3D-Vorschau (three.js) |
 | `src/main.ts` | Oberfläche |
 | `tests/` | Tests für Geometrie, Eingriff und Exporte |
