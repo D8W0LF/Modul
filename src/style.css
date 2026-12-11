@@ -50,3 +50,10 @@ main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
   #sidebar { width: 100%; border-right: none; max-height: 50vh; }
   main { min-height: 50vh; }
 }
+button.wide { width: 100%; margin-bottom: 12px; }
+fieldset button.wide { margin: 0 0 8px; }
+label.check { justify-content: flex-start; }
+#stages[hidden] { display: none; }
+#stlButtons { margin-top: 6px; }
+.shaft-label { fill: #374151; font-weight: 600; pointer-events: none; }
+#info td { white-space: nowrap; padding-left: 8px; }

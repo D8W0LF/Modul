@@ -34,6 +34,15 @@
           <label>Zähnezahl <input name="teeth2" type="number" step="1" min="6" value="24" /></label>
           <label>Bohrung Ø [mm] <input name="bore2" type="number" step="0.1" min="0" value="5" /></label>
         </fieldset>
+        <div id="stages"></div>
+        <input type="hidden" name="stageCount" value="1" />
+        <button type="button" id="addStage" class="wide" title="Weiteres Radpaar anhängen: ein Ritzel auf der letzten Welle treibt ein Rad auf einer neuen Welle">+ Stufe hinzufügen</button>
+        <fieldset>
+          <legend>Lasercut</legend>
+          <label title="Breite des Schnitts, den der Laser wegbrennt. Typisch: CO₂-Laser 0,1–0,2 mm, Diodenlaser 0,1–0,15 mm. Am besten mit einem Probeschnitt messen. 0 = kein Ausgleich.">Schnittbreite (Kerf) [mm] <input name="kerf" type="number" step="0.01" min="0" max="1" value="0" /></label>
+          <label title="Die Teile werden zeilenweise auf diese Breite verteilt.">Materialbreite [mm] <input name="sheetWidth" type="number" step="10" min="20" value="300" /></label>
+          <label class="check" title="Zwei Platten mit Löchern für alle Wellen und vier M3-Befestigungslöchern in den Ecken"><input name="plates" type="checkbox" /> Halteplatten (2×) mitschneiden</label>
+        </fieldset>
       </form>
 
       <div id="errors" class="errors" hidden></div>
@@ -45,9 +54,8 @@
         <div class="buttons">
           <button data-export="svg" title="Für Lasercutter, Maße in mm">SVG</button>
           <button data-export="dxf" title="Für Lasercutter/CAD, Maße in mm">DXF</button>
-          <button data-export="stl1" title="Für 3D-Druck">STL Rad 1</button>
-          <button data-export="stl2" title="Für 3D-Druck">STL Rad 2</button>
         </div>
+        <div class="buttons" id="stlButtons"></div>
       </section>
     </aside>
 
